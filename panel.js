@@ -92,6 +92,15 @@ function translate() {
       $("listen").disabled = false;
       $("listenOrig").hidden = false;
       if (result.code) fillReplyLanguages(result.code, { code: result.code, name: result.name || result.code });
+      if (result.translation)
+        chrome.storage.local
+          .get({ history: [] })
+          .then(({ history }) =>
+            chrome.storage.local.set({
+              history: [{ t: Date.now(), original: text.slice(0, 1000), translation: result.translation.slice(0, 1000), lang: result.name || result.code || "" }, ...history].slice(0, 100),
+            }),
+          )
+          .catch(() => {});
     } else if (m.type === "error") {
       $("translation").replaceChildren(Object.assign(document.createElement("span"), { className: "error", textContent: m.error }));
     }
@@ -187,3 +196,42 @@ chrome.storage.onChanged.addListener((_changes, area) => area === "sync" && void
 
 void loadSettings();
 $("message").focus();
+
+
+// ---------- history: last 100 translations (kept only on this computer) ----------
+async function renderHistory() {
+  const { history = [] } = await chrome.storage.local.get({ history: [] });
+  const q = $("historySearch").value.trim().toLowerCase();
+  const items = history.filter((h) => !q || `${h.original} ${h.translation}`.toLowerCase().includes(q)).slice(0, 50);
+  const list = $("historyList");
+  list.replaceChildren();
+  if (!items.length) {
+    const p = document.createElement("p");
+    p.className = "status";
+    p.textContent = history.length ? "Nothing found." : "No translations yet.";
+    list.append(p);
+    return;
+  }
+  for (const h of items) {
+    const item = document.createElement("div");
+    item.style.cssText = "padding:8px 0;border-top:1px solid rgba(255,255,255,.08)";
+    const meta = document.createElement("p");
+    meta.className = "label";
+    meta.textContent = `${h.lang || ""} · ${new Date(h.t).toLocaleString()}`;
+    const o = document.createElement("p");
+    o.style.cssText = "margin:2px 0;color:#cfcbef;white-space:pre-wrap";
+    o.textContent = h.original;
+    const t = document.createElement("p");
+    t.className = "tr";
+    t.style.fontSize = "13.5px";
+    t.textContent = h.translation;
+    item.append(meta, o, t);
+    list.append(item);
+  }
+}
+$("historyBox").addEventListener("toggle", () => $("historyBox").open && void renderHistory());
+$("historySearch").addEventListener("input", () => void renderHistory());
+$("historyClear").addEventListener("click", async () => {
+  await chrome.storage.local.set({ history: [] });
+  void renderHistory();
+});

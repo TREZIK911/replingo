@@ -12,7 +12,7 @@ function fill(select, value) {
 }
 
 async function load() {
-  const sync = await chrome.storage.sync.get({ myLang: "en", replyLang: "en", rate: 1, showMic: true, showFab: true, knowEnglish: true, voice: "female" });
+  const sync = await chrome.storage.sync.get({ myLang: "en", replyLang: "en", rate: 1, showMic: true, showFab: true, knowEnglish: true, voice: "female", quickReplies: ["Thanks for your order! I am starting now.","Your order is done. Please check and confirm the order.","Please give me 10 minutes.","Please keep all payment and chat inside this website, it keeps both of us safe.","Thank you! Please leave a review if you are happy."], keepWords: "" });
   const local = await chrome.storage.local.get({ apiKey: "" });
   fill($("myLang"), sync.myLang);
   fill($("replyLang"), sync.replyLang);
@@ -22,6 +22,8 @@ async function load() {
   $("knowEnglish").checked = Boolean(sync.knowEnglish);
   $("voice").value = sync.voice === "male" ? "male" : "female";
   $("apiKey").value = local.apiKey;
+  $("quickReplies").value = sync.quickReplies.join("\n");
+  $("keepWords").value = sync.keepWords;
 }
 
 $("save").addEventListener("click", async () => {
@@ -33,6 +35,8 @@ $("save").addEventListener("click", async () => {
     showFab: $("showFab").checked,
     knowEnglish: $("knowEnglish").checked,
     voice: $("voice").value,
+    quickReplies: $("quickReplies").value.split("\n").map((s) => s.trim()).filter(Boolean).slice(0, 30),
+    keepWords: $("keepWords").value.slice(0, 3000),
   });
   // The key is kept only on this computer (local storage), never synced.
   await chrome.storage.local.set({ apiKey: $("apiKey").value.trim(), model: "" });

@@ -18,8 +18,24 @@ chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() =>
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId !== "vt-translate" || !tab?.id || !info.selectionText) return;
   // only the frame where the text was selected (chats are often inside an iframe)
-  chrome.tabs.sendMessage(tab.id, { type: "vt-show-translation", text: info.selectionText }, { frameId: info.frameId || 0 }).catch(() => {});
+  chrome.tabs.sendMessage(tab.id, { type: "vt-show-translation", text: info.selectionText, sourceFrame: info.frameId || 0 }, { frameId: 0 }).catch(() => {});
 });
+
+chrome.commands?.onCommand.addListener(async (command, tab) => {
+  if (command !== "translate-selection") return;
+  const t = tab?.id ? tab : (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+  if (t?.id) chrome.tabs.sendMessage(t.id, { type: "vt-shortcut" }).catch(() => {});
+});
+
+// Words the user never wants translated (game terms, names...), kept up to date.
+let KEEP = "";
+async function loadKeep() {
+  const { keepWords = "" } = await chrome.storage.sync.get({ keepWords: "" });
+  const words = String(keepWords).split(/[\n,]/).map((w) => w.trim()).filter(Boolean).slice(0, 200);
+  KEEP = words.length ? `\nNever translate these words, keep them exactly as written: ${words.join(", ")}.` : "";
+}
+void loadKeep();
+chrome.storage.onChanged.addListener((c, area) => area === "sync" && c.keepWords && void loadKeep());
 
 async function getSettings() {
   const sync = await chrome.storage.sync.get({ myLang: "en", replyLang: "en", rate: 1, showMic: true, showFab: true, voice: "female", tone: "friendly" });
@@ -148,7 +164,7 @@ async function streamTranslate(text, post) {
   const me = vtLanguage(s.myLang);
   const needSpeech = me.speech === "hi-IN" && me.id !== "hi"; // Urdu readers: Hindi voice needs Devanagari text
   const prompt = `Translate a chat message for the reader.
-${CONTEXT}
+${CONTEXT}${KEEP}
 Reader's language: ${langLabel(me)}.
 
 Answer in exactly this format and nothing else:
@@ -255,7 +271,7 @@ async function writeReply(said, toCode, toName, tone) {
   const target = known ? langLabel(known) : toName || toCode || "English";
   const style = await toneText(tone);
   const prompt = `Turn what the user said into a chat message they can send.
-${CONTEXT}
+${CONTEXT}${KEEP}
 The user may have spoken or typed in any language (Urdu, Hindi, English, Arabic, Roman Urdu or mixed). Write the message in ${target}.
 Keep the exact meaning. Make it ${style}. Fix grammar and speech-to-text mistakes.
 Do not add greetings, signatures or explanations that the user did not say.
@@ -282,7 +298,7 @@ async function suggestReplies(text, fromCode, fromName) {
   const theirs = known ? langLabel(known) : fromName || fromCode || "the same language as the message";
   const style = await toneText();
   const prompt = `The user is a seller on an online marketplace. Suggest 3 replies to the buyer's message.
-${CONTEXT}
+${CONTEXT}${KEEP}
 Make each reply ${style}. Never promise anything risky (no payment or contact outside the marketplace).
 1) "answer": a helpful, positive answer.
 2) "deal": move toward a deal (price, offer, delivery time or next step).
@@ -303,13 +319,26 @@ Reply with JSON only: {"replies": [{"kind": "answer", "theirs": "...", "mine": "
   }
 }
 
+// ---------- 2e) screenshot: read the text in an image ----------
+async function readImage(data, mime) {
+  if (!data) throw new FriendlyError("No picture found. Paste a screenshot first.");
+  const prompt = `Read all the text in this picture (for example a chat or game screenshot).
+Write it exactly as it appears, in its original language, line by line. No explanations.
+If there is no text, reply with exactly: NO TEXT`;
+  const res = await request([{ inlineData: { mimeType: mime || "image/png", data } }, { text: prompt }]);
+  const out = await res.json();
+  const text = (out.candidates?.[0]?.content?.parts || []).map((p) => (p.thought ? "" : p.text || "")).join("").trim();
+  if (!text || text === "NO TEXT") throw new FriendlyError("No text found in this picture.");
+  return text;
+}
+
 // ---------- 2d) auto-translate: many short chat messages in one request ----------
 async function batchTranslate(texts) {
   if (!texts.length) return [];
   const s = await getSettings();
   const me = vtLanguage(s.myLang);
   const prompt = `Translate each chat message for the reader.
-${CONTEXT}
+${CONTEXT}${KEEP}
 Reader's language: ${langLabel(me)}.
 For each message, in the same order: if it is already in the reader's language (or has no real words), give {"same": true}. Otherwise give {"same": false, "translation": "..."}.
 
@@ -333,7 +362,7 @@ async function replyFromAudio(audio, mime, toCode, toName, tone) {
   const target = known ? langLabel(known) : toName || toCode || "English";
   const style = await toneText(tone);
   const prompt = `Listen to the user's voice message.
-${CONTEXT}
+${CONTEXT}${KEEP}
 The user may speak Urdu, Hindi, English, Arabic or a mix of languages.
 1) "said": write exactly what the user said, in the language they spoke (write Urdu or Hindi in simple Roman letters).
 2) "text": turn it into a chat message in ${target}. Keep the exact meaning, make it ${style}, fix mistakes, and do not add greetings or explanations the user did not say.
@@ -435,6 +464,15 @@ async function speakWithGemini(text) {
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   const run = async () => {
     if (msg?.type === "vt-reply") return { ok: true, text: await writeReply(String(msg.text || ""), msg.to, msg.toName, msg.tone) };
+    if (msg?.type === "vt-ocr") return { ok: true, text: await readImage(String(msg.data || ""), msg.mime) };
+    if (msg?.type === "vt-open-top" && _sender.tab?.id) {
+      await chrome.tabs.sendMessage(_sender.tab.id, { type: "vt-show-translation", text: String(msg.text || ""), sourceFrame: _sender.frameId || 0 }, { frameId: 0 });
+      return { ok: true };
+    }
+    if (msg?.type === "vt-insert" && _sender.tab?.id) {
+      await chrome.tabs.sendMessage(_sender.tab.id, { type: "vt-do-insert", text: String(msg.text || "") }, { frameId: Number(msg.frameId) || 0 });
+      return { ok: true };
+    }
     if (msg?.type === "vt-suggest") return { ok: true, replies: await suggestReplies(String(msg.text || ""), msg.from, msg.fromName) };
     if (msg?.type === "vt-batch") return { ok: true, items: await batchTranslate((msg.texts || []).map(String).slice(0, 12)) };
     if (msg?.type === "vt-tts") return { ok: true, ...(await speakWithGemini(String(msg.text || ""))) };

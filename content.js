@@ -78,6 +78,10 @@
   };
 
   function insertText(target, text) {
+    if (target && target.remoteFrame != null) {
+      void ask({ type: "vt-insert", frameId: target.remoteFrame, text });
+      return;
+    }
     target.focus();
     // insertText keeps React/Vue apps (Fiverr, Eldorado, WhatsApp Web…) in sync and supports undo.
     if (document.execCommand("insertText", false, text)) return;
@@ -342,6 +346,45 @@
     return { section, stopListening: () => {} };
   }
 
+  const DEFAULT_QUICK = [
+    "Thanks for your order! I am starting now.",
+    "Your order is done. Please check and confirm the order.",
+    "Please give me 10 minutes.",
+    "Please keep all payment and chat inside this website, it keeps both of us safe.",
+    "Thank you! Please leave a review if you are happy.",
+  ];
+
+  async function saveHistory(original, r) {
+    if (!r.translation) return;
+    try {
+      const { history = [] } = await chrome.storage.local.get({ history: [] });
+      history.unshift({ t: Date.now(), original: original.slice(0, 1000), translation: r.translation.slice(0, 1000), lang: r.name || r.code || "" });
+      await chrome.storage.local.set({ history: history.slice(0, 100) });
+    } catch {}
+  }
+
+  // Inside an iframe (Eldorado's chat is one), cards are opened in the main page so they can move anywhere.
+  function openCardFor(text, near) {
+    if (window.top !== window) {
+      void ask({ type: "vt-open-top", text });
+      return;
+    }
+    const rc = near ? near.getBoundingClientRect() : null;
+    void showTranslation(text, rc ? { left: rc.left, top: rc.top, bottom: rc.bottom } : null);
+  }
+
+  // Alt+T: translate the selected text, or open the paste box if nothing is selected.
+  let lastCardAt = 0;
+  function onShortcut() {
+    const sel = String(window.getSelection() || "").trim();
+    if (sel) return openCardFor(sel);
+    if (window.top !== window) return;
+    const before = lastCardAt;
+    setTimeout(() => {
+      if (lastCardAt === before && fab !== undefined) openPasteBox();
+    }, 250);
+  }
+
   // ---------- ready replies (3 suggestions) ----------
   function buildSuggestions(text, result, meta, target) {
     const list = el("div");
@@ -393,7 +436,53 @@
         ),
       );
     });
-    return el("div", { class: "sec" }, btn, status, list);
+    const quickBtn = el("button", {}, "⚡ Quick replies");
+    quickBtn.addEventListener("click", async () => {
+      const { quickReplies = DEFAULT_QUICK } = await chrome.storage.sync.get({ quickReplies: DEFAULT_QUICK });
+      status.textContent = "";
+      list.replaceChildren(
+        el("p", { class: "status" }, "Click one: it is written in their language."),
+        ...quickReplies.map((q) =>
+          el(
+            "button",
+            {
+              style: "display:block;width:100%;text-align:left;white-space:normal;margin-top:6px;font-weight:500",
+              onclick: async (e) => {
+                const b = e.currentTarget;
+                b.disabled = true;
+                b.textContent = "…";
+                const r = await ask({ type: "vt-reply", text: q, to: result.code, toName: result.name });
+                b.disabled = false;
+                b.textContent = q;
+                if (!r.ok) {
+                  status.textContent = r.error;
+                  status.classList.add("error");
+                  return;
+                }
+                list.replaceChildren(
+                  el(
+                    "div",
+                    { class: "sugg" },
+                    el("p", { class: "label" }, "Quick reply"),
+                    el("p", { class: "theirs" }, r.text),
+                    el("p", { class: "meaning" }, `Means: ${q}`),
+                    el(
+                      "div",
+                      { class: "row" },
+                      el("button", { class: "primary", onclick: async (ev) => { try { await navigator.clipboard.writeText(r.text); ev.currentTarget.textContent = "Copied ✓"; } catch { ev.currentTarget.textContent = "Copy failed"; } } }, "Copy"),
+                      target && target.isConnected ? el("button", { onclick: () => { insertText(target, r.text); closeCard(); } }, "Put in reply box") : null,
+                      el("button", { onclick: () => quickBtn.click() }, "← Back"),
+                    ),
+                  ),
+                );
+              },
+            },
+            q,
+          ),
+        ),
+      );
+    });
+    return el("div", { class: "sec" }, el("div", { class: "row", style: "margin:0" }, btn, quickBtn), status, list);
   }
 
   // ---------- 1) translation card ----------
@@ -434,7 +523,7 @@
     };
   }
 
-  async function showTranslation(text, anchor) {
+  async function showTranslation(text, anchor, sourceFrame = 0) {
     closeCard();
     let rect = anchor || { left: window.innerWidth / 2 - 180, top: 80, bottom: 80 };
     const sel = window.getSelection();
@@ -442,7 +531,12 @@
       const r = sel.getRangeAt(0).getBoundingClientRect();
       if (r.width || r.height) rect = r;
     }
-    const replyTarget = lastEditable && lastEditable.isConnected ? lastEditable : null;
+    const replyTarget =
+      sourceFrame && window.top === window
+        ? { remoteFrame: sourceFrame, isConnected: true } // the chat box lives in that iframe
+        : lastEditable && lastEditable.isConnected
+          ? lastEditable
+          : null;
 
     let meta = { readerName: "", readerSpeech: "en-US", rate: 1 };
     let result = parse("");
@@ -479,6 +573,7 @@
       body,
     );
     root.append(card);
+    lastCardAt = Date.now();
     makeDraggable(card);
     place(card, rect, 360);
 
@@ -514,6 +609,7 @@
         if (!result.translation) trText.textContent = full.trim() || "No translation.";
         listenBtn.disabled = false;
         if (result.code) lastSource = { code: result.code, name: result.name || result.code };
+        saveHistory(text, result);
         body.append(buildSuggestions(text, result, meta, replyTarget));
         const reply = await buildReplySection(replyTarget, closeCard);
         if (!card) return;
@@ -531,7 +627,9 @@
   }
 
   chrome.runtime.onMessage.addListener((msg) => {
-    if (msg?.type === "vt-show-translation") void showTranslation(String(msg.text || ""));
+    if (msg?.type === "vt-show-translation") void showTranslation(String(msg.text || ""), null, Number(msg.sourceFrame) || 0);
+    if (msg?.type === "vt-do-insert" && lastEditable && lastEditable.isConnected) insertText(lastEditable, String(msg.text || ""));
+    if (msg?.type === "vt-shortcut") onShortcut();
   });
 
   // ---------- 2) mic button next to text boxes ----------
@@ -611,8 +709,9 @@
   let fab = null;
   let fabBottom = 96;
 
+  const fabBox = () => (fab ? fab.getBoundingClientRect() : { left: window.innerWidth - 66, right: window.innerWidth - 18, top: window.innerHeight - 140, bottom: window.innerHeight - 92 });
   function fabRect() {
-    const r = fab.getBoundingClientRect();
+    const r = fabBox();
     // open the card to the left of the button
     return { left: r.left - 320, top: r.top, bottom: r.top - 8, right: r.right };
   }
@@ -620,9 +719,38 @@
   function openPasteBox() {
     closeCard();
     const selected = String(window.getSelection() || "").trim();
-    const box = el("textarea", { placeholder: "Paste or type their message…" });
+    const box = el("textarea", { placeholder: "Paste or type their message… (you can also paste a screenshot)" });
     box.value = selected;
-    const go = () => {
+    const shot = el("div", { class: "status" });
+    let image = null;
+    box.addEventListener("paste", (e) => {
+      const item = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith("image/"));
+      if (!item) return;
+      e.preventDefault();
+      const file = item.getAsFile();
+      const reader = new FileReader();
+      reader.onload = () => {
+        const url = String(reader.result);
+        image = { mime: file.type, data: url.split(",")[1] };
+        shot.replaceChildren(
+          el("img", { src: url, alt: "Screenshot", style: "max-width:100%;max-height:140px;border-radius:8px;display:block" }),
+          "Screenshot ready. Press Translate.",
+        );
+      };
+      reader.readAsDataURL(file);
+    });
+    const go = async () => {
+      if (image) {
+        shot.replaceChildren(el("span", { class: "spin" }), "Reading the text in the picture…");
+        const r = await ask({ type: "vt-ocr", data: image.data, mime: image.mime });
+        if (!r.ok) {
+          shot.textContent = r.error;
+          shot.classList.add("error");
+          return;
+        }
+        void showTranslation(r.text, fabRect());
+        return;
+      }
       const text = box.value.trim();
       if (text) void showTranslation(text, fabRect());
     };
@@ -636,11 +764,11 @@
       "div",
       { class: "card", role: "dialog", "aria-label": "Translate a message" },
       el("div", { class: "head" }, el("span", {}, "Voice Translator"), el("button", { class: "x", title: "Close", onclick: closeCard }, "✕")),
-      el("div", { class: "body" }, box, el("div", { class: "row" }, el("button", { class: "primary", onclick: go }, "Translate")), autoToggle()),
+      el("div", { class: "body" }, box, shot, el("div", { class: "row" }, el("button", { class: "primary", onclick: go }, "Translate")), autoToggle()),
     );
     root.append(card);
     makeDraggable(card);
-    const r = fab.getBoundingClientRect();
+    const r = fabBox();
     card.style.left = `${Math.max(8, r.left - 368)}px`;
     card.style.top = `${Math.max(8, r.bottom - 170)}px`;
     box.focus();
@@ -781,8 +909,7 @@
         line.textContent = (risk.length ? "⚠ " : "🌐 ") + it.translation;
         line.addEventListener("click", (ev) => {
           ev.stopPropagation();
-          const rc = line.getBoundingClientRect();
-          void showTranslation(b.text, { left: rc.left, top: rc.top, bottom: rc.bottom });
+          openCardFor(b.text, line);
         });
         b.e.append(line);
       });

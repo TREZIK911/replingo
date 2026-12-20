@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Voice Translator",
-  "version": "0.9.1",
+  "version": "1.0.0",
   "description": "Chat helper for marketplace sellers: translate any language, auto-translate chats, ready replies, scam alerts, and speak your reply in their language.",
   "icons": {
     "16": "icons/icon16.png",
@@ -49,5 +49,13 @@
         "<all_urls>"
       ]
     }
-  ]
+  ],
+  "commands": {
+    "translate-selection": {
+      "suggested_key": {
+        "default": "Alt+T"
+      },
+      "description": "Translate the selected text (or open the paste box)"
+    }
+  }
 }

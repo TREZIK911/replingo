@@ -13,6 +13,7 @@
       main { padding: 14px 16px; display: grid; gap: 12px; max-width: 460px; }
       label { display: grid; gap: 4px; font-size: 12px; font-weight: 600; color: #c9c4ef; }
       select, input[type="password"], input[type="range"] { width: 100%; }
+      textarea { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,.18); background: #1b1840; color: #fff; font-size: 13px; resize: vertical; font-weight: 400; }
       select, input[type="password"] { padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,.18);
         background: #1b1840; color: #fff; font-size: 13px; }
       .check { display: flex; align-items: center; gap: 8px; font-weight: 500; }
@@ -56,6 +57,16 @@
       <label class="check"><input type="checkbox" id="showFab" /> Show the round translate button on every page</label>
       <label class="check"><input type="checkbox" id="knowEnglish" /> I understand English (auto-translate skips English messages)</label>
       <label>
+        Quick replies (one per line)
+        <textarea id="quickReplies" rows="5"></textarea>
+        <span class="hint">Your ready messages. In a translation card press ⚡ Quick replies: they are written in the buyer's language.</span>
+      </label>
+      <label>
+        Words never to translate (one per line or comma)
+        <textarea id="keepWords" rows="3" placeholder="walls, TH, gems, CoC, boosting"></textarea>
+        <span class="hint">Game terms, names and slang that must stay exactly as written.</span>
+      </label>
+      <label>
         Your Gemini API key (free)
         <input type="password" id="apiKey" placeholder="Paste your key here" autocomplete="off" />
         <span class="hint">
@@ -69,6 +80,7 @@
         <strong>How to use:</strong> select any text on a page → right-click → <em>Translate &amp; explain</em>.
         Or click the extension icon to open the side panel, paste a message and press <em>Translate</em>.
         To reply, press <em>🎤 Speak</em>, talk in any language, then press <em>Stop</em>.
+        Shortcut: select text and press <em>Alt+T</em>. Screenshots: press <em>Win+Shift+S</em>, then paste into the round button's box.
       </p>
     </main>
     <script src="languages.js"></script>
