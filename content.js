@@ -145,42 +145,16 @@
     }
   }
 
-  // ---------- voice typing (speech to text) ----------
-  /** Starts listening. onText(fullText) is called while speaking. Returns stop(). */
-  function listen(lang, onText, onStatus) {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      onStatus("Voice typing works in Google Chrome.");
-      return () => {};
+  // ---------- voice replies ----------
+  // Recording happens in the extension's own small window (website mic rules don't apply there).
+  let onRecordResult = null; // set by the reply box that is waiting for a recording
+  chrome.runtime.onMessage.addListener((msg) => {
+    if ((msg?.type === "vt-recorded" || msg?.type === "vt-record-cancel") && onRecordResult) {
+      const cb = onRecordResult;
+      onRecordResult = null;
+      cb(msg);
     }
-    let finalText = "";
-    const rec = new SR();
-    rec.lang = lang;
-    rec.continuous = true;
-    rec.interimResults = true;
-    rec.onresult = (ev) => {
-      let interim = "";
-      for (let i = ev.resultIndex; i < ev.results.length; i++) {
-        const r = ev.results[i];
-        if (r.isFinal) finalText += r[0].transcript + " ";
-        else interim += r[0].transcript;
-      }
-      onText((finalText + interim).trim());
-    };
-    rec.onerror = (ev) =>
-      onStatus(ev.error === "not-allowed" ? "Microphone blocked. Allow the mic for this site." : "Could not hear you. Try again.");
-    try {
-      rec.start();
-      onStatus("listening");
-    } catch {
-      onStatus("Could not start the microphone.");
-    }
-    return () => {
-      try {
-        rec.stop();
-      } catch {}
-    };
-  }
+  });
 
   // ---------- shared shadow root ----------
   const host = el("div", { id: "voice-translator-root" });
@@ -270,29 +244,13 @@
     const outRow = el("div", { class: "row" });
     outRow.hidden = true;
 
-    let stop = null;
-    const micBtn = el("button", { title: `Speak (${me.name})` }, "🎤 Speak");
+    const micBtn = el("button", { title: "Speak in any language" }, "🎤 Speak");
     const goBtn = el("button", { class: "primary" }, "Translate reply");
 
-    async function translateReply() {
-      const said = input.value.trim();
-      if (!said) {
-        status.textContent = "Type or say your reply first.";
-        return;
-      }
-      goBtn.disabled = true;
-      status.replaceChildren(el("span", { class: "spin" }), "Writing your reply…");
-      const opt = toSelect.selectedOptions[0];
-      const r = await ask({ type: "vt-reply", text: said, to: toSelect.value, toName: opt ? opt.textContent : "" });
-      goBtn.disabled = false;
-      if (!r.ok) {
-        status.textContent = r.error || "Something went wrong.";
-        status.classList.add("error");
-        return;
-      }
+    function showResult(text) {
       status.textContent = "";
       status.classList.remove("error");
-      out.textContent = r.text;
+      out.textContent = text;
       out.hidden = false;
       outRow.replaceChildren(
         el(
@@ -301,7 +259,7 @@
             class: "primary",
             onclick: async (e) => {
               try {
-                await navigator.clipboard.writeText(r.text);
+                await navigator.clipboard.writeText(text);
                 e.currentTarget.textContent = "Copied ✓";
               } catch {
                 e.currentTarget.textContent = "Copy failed";
@@ -311,33 +269,56 @@
           "Copy",
         ),
         target && target.isConnected
-          ? el("button", { onclick: () => { insertText(target, r.text); onDone?.(); } }, "Put in reply box")
+          ? el("button", { onclick: () => { insertText(target, text); onDone?.(); } }, "Put in reply box")
           : null,
-        el("button", { onclick: (e) => void speak(r.text, speechCodeFor(toSelect.value), s.rate, e.currentTarget) }, "🔊"),
+        el("button", { title: "Listen", onclick: (e) => void speak(text, speechCodeFor(toSelect.value), s.rate, e.currentTarget) }, "🔊"),
       );
       outRow.hidden = false;
     }
 
-    micBtn.addEventListener("click", () => {
-      if (stop) {
-        stop();
-        stop = null;
-        micBtn.textContent = "🎤 Speak";
-        micBtn.classList.remove("rec");
-        void translateReply();
+    function showError(message) {
+      status.textContent = message || "Something went wrong.";
+      status.classList.add("error");
+    }
+
+    async function translateReply() {
+      const said = input.value.trim();
+      if (!said) {
+        showError("Type or say your reply first.");
         return;
       }
-      input.value = "";
-      micBtn.textContent = "■ Stop";
-      micBtn.classList.add("rec");
-      stop = listen(
-        me.mic || me.speech,
-        (t) => (input.value = t),
-        (st) => {
-          if (st === "listening") status.replaceChildren(el("span", { class: "dot" }), `Listening… speak, then press Stop`);
-          else status.textContent = st;
-        },
-      );
+      goBtn.disabled = true;
+      status.classList.remove("error");
+      status.replaceChildren(el("span", { class: "spin" }), "Writing your reply…");
+      const opt = toSelect.selectedOptions[0];
+      const r = await ask({ type: "vt-reply", text: said, to: toSelect.value, toName: opt ? opt.textContent : "" });
+      goBtn.disabled = false;
+      if (!r.ok) showError(r.error);
+      else showResult(r.text);
+    }
+
+    micBtn.addEventListener("click", async () => {
+      const opt = toSelect.selectedOptions[0];
+      micBtn.disabled = true;
+      goBtn.disabled = true;
+      status.classList.remove("error");
+      status.replaceChildren(el("span", { class: "dot" }), "Speak in the small window that opened, then press Stop.");
+      onRecordResult = (msg) => {
+        micBtn.disabled = false;
+        goBtn.disabled = false;
+        if (msg.type === "vt-recorded") {
+          input.value = msg.said || "";
+          showResult(msg.text || "");
+        } else if (msg.error) showError(msg.error);
+        else status.textContent = "";
+      };
+      const r = await ask({ type: "vt-record-start", to: toSelect.value, toName: opt ? opt.textContent : "" });
+      if (!r.ok) {
+        onRecordResult = null;
+        micBtn.disabled = false;
+        goBtn.disabled = false;
+        showError(r.error);
+      }
     });
     goBtn.addEventListener("click", () => void translateReply());
 
@@ -351,7 +332,7 @@
       out,
       outRow,
     );
-    return { section, stopListening: () => stop && stop() };
+    return { section, stopListening: () => {} };
   }
 
   // ---------- 1) translation card ----------

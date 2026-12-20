@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Voice Translator — Speak</title>
+    <style>
+      * { box-sizing: border-box; font-family: "Segoe UI", system-ui, sans-serif; }
+      body { margin: 0; height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: 14px; background: #0f0d24; color: #e8e6f5; text-align: center; padding: 16px; }
+      h1 { margin: 0; font-size: 15px; font-weight: 600; color: #c9c4ef; }
+      #status { margin: 0; font-size: 13px; color: #a5a1d6; min-height: 18px; }
+      #meter { width: 220px; height: 8px; border-radius: 4px; background: rgba(255,255,255,.1); overflow: hidden; }
+      #level { height: 100%; width: 0; background: linear-gradient(90deg, #7c3aed, #ec4899); transition: width .08s; }
+      #time { font-size: 28px; font-weight: 700; color: #fff; }
+      button { padding: 10px 22px; border: 0; border-radius: 10px; font-size: 14px; font-weight: 700; cursor: pointer; color: #fff; }
+      #stop { background: #dc2626; }
+      #stop:hover { background: #b91c1c; }
+      #cancel { background: rgba(255,255,255,.12); }
+      .row { display: flex; gap: 8px; }
+      .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #ef4444; margin-right: 6px;
+        animation: p 1s ease-in-out infinite; }
+      @keyframes p { 50% { opacity: .3; } }
+    </style>
+  </head>
+  <body>
+    <h1>Speak your reply in any language</h1>
+    <div id="time">0:00</div>
+    <div id="meter"><div id="level"></div></div>
+    <p id="status">Starting the microphone…</p>
+    <div class="row">
+      <button id="stop" disabled>■ Stop</button>
+      <button id="cancel">Cancel</button>
+    </div>
+    <script src="record.js"></script>
+  </body>
+</html>

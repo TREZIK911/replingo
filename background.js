@@ -39,7 +39,7 @@ async function postModel(apiKey, model, prompt, { stream = false, json = false }
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
       body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        contents: [{ role: "user", parts: typeof prompt === "string" ? [{ text: prompt }] : prompt }],
         generationConfig: {
           temperature: 0.2,
           ...(json ? { responseMimeType: "application/json" } : {}),
@@ -200,6 +200,59 @@ Reply with JSON only: {"text": "the message"}`;
   }
 }
 
+// ---------- 2b) spoken reply: audio -> what you said + the reply in their language ----------
+async function replyFromAudio(audio, mime, toCode, toName) {
+  const known = VT_LANGUAGES.find((l) => l.id === toCode);
+  const target = known ? langLabel(known) : toName || toCode || "English";
+  const prompt = `Listen to the user's voice message.
+${CONTEXT}
+The user may speak Urdu, Hindi, English, Arabic or a mix of languages.
+1) "said": write exactly what the user said, in the language they spoke (write Urdu or Hindi in simple Roman letters).
+2) "text": turn it into a chat message in ${target}. Keep the exact meaning, make it natural, friendly and polite like a real person chatting, fix mistakes, and do not add greetings or explanations the user did not say.
+Reply with JSON only: {"said": "...", "text": "..."}`;
+  const res = await request([{ inlineData: { mimeType: mime || "audio/webm", data: audio } }, { text: prompt }], { json: true });
+  const data = await res.json();
+  const raw = (data.candidates?.[0]?.content?.parts || []).map((p) => (p.thought ? "" : p.text || "")).join("");
+  try {
+    const r = JSON.parse(raw);
+    return { said: String(r.said || ""), text: String(r.text || "") };
+  } catch {
+    throw new FriendlyError("Could not understand the recording. Please try again.");
+  }
+}
+
+// The small recording window (the extension's own page, so website mic rules don't apply).
+let recording = null; // { tabId, windowId, to, toName, done }
+
+function finishRecording(message) {
+  const r = recording;
+  recording = null;
+  if (!r) return;
+  r.done = true;
+  if (message) chrome.tabs.sendMessage(r.tabId, message).catch(() => {});
+  if (r.windowId) chrome.windows.remove(r.windowId).catch(() => {});
+}
+
+chrome.windows.onRemoved.addListener((windowId) => {
+  if (recording && recording.windowId === windowId && !recording.done) {
+    const tabId = recording.tabId;
+    recording = null;
+    chrome.tabs.sendMessage(tabId, { type: "vt-record-cancel" }).catch(() => {});
+  }
+});
+
+async function startRecording(tabId, to, toName) {
+  if (recording) finishRecording({ type: "vt-record-cancel" });
+  const win = await chrome.windows.create({
+    url: chrome.runtime.getURL("record.html"),
+    type: "popup",
+    width: 380,
+    height: 320,
+    focused: true,
+  });
+  recording = { tabId, windowId: win.id, to, toName, done: false };
+}
+
 // ---------- 3) read aloud when the computer has no voice for a language ----------
 let ttsModel = null;
 async function speakWithGemini(text) {
@@ -239,6 +292,26 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   const run = async () => {
     if (msg?.type === "vt-reply") return { ok: true, text: await writeReply(String(msg.text || ""), msg.to, msg.toName) };
     if (msg?.type === "vt-tts") return { ok: true, ...(await speakWithGemini(String(msg.text || ""))) };
+    if (msg?.type === "vt-record-start") {
+      if (!_sender.tab?.id) return { ok: false, error: "Open a web page first." };
+      await startRecording(_sender.tab.id, msg.to, msg.toName);
+      return { ok: true };
+    }
+    if (msg?.type === "vt-record-cancel") {
+      finishRecording({ type: "vt-record-cancel", error: msg.error || "" });
+      return { ok: true };
+    }
+    if (msg?.type === "vt-recorded") {
+      const r = recording;
+      if (!r) return { ok: false };
+      try {
+        const out = await replyFromAudio(String(msg.audio || ""), msg.mime, r.to, r.toName);
+        finishRecording({ type: "vt-recorded", said: out.said, text: out.text });
+      } catch (e) {
+        finishRecording({ type: "vt-record-cancel", error: e instanceof FriendlyError ? e.message : "Something went wrong." });
+      }
+      return { ok: true };
+    }
     if (msg?.type === "vt-settings") {
       // Never send the API key to web pages: only what the page script needs.
       const { myLang, replyLang, rate, showMic, apiKey } = await getSettings();
