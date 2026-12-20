@@ -2,15 +2,17 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>Voice Translator — Speak</title>
+    <title>Replingo — Speak</title>
     <style>
+      :root { --a:#3b82f6; --a2:#60a5fa; --al:#93c5fd; --h1:#1d4ed8; --h2:#0ea5e9; --on:#ffffff; }
+
       * { box-sizing: border-box; font-family: "Segoe UI", system-ui, sans-serif; }
       body { margin: 0; height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
-        gap: 14px; background: #0f0d24; color: #e8e6f5; text-align: center; padding: 16px; }
-      h1 { margin: 0; font-size: 15px; font-weight: 600; color: #c9c4ef; }
-      #status { margin: 0; font-size: 13px; color: #a5a1d6; min-height: 18px; }
+        gap: 14px; background: #0b1120; color: #e5e7eb; text-align: center; padding: 16px; }
+      h1 { margin: 0; font-size: 15px; font-weight: 600; color: #cbd5e1; }
+      #status { margin: 0; font-size: 13px; color: #94a3b8; min-height: 18px; }
       #meter { width: 220px; height: 8px; border-radius: 4px; background: rgba(255,255,255,.1); overflow: hidden; }
-      #level { height: 100%; width: 0; background: linear-gradient(90deg, #7c3aed, #ec4899); transition: width .08s; }
+      #level { height: 100%; width: 0; background: linear-gradient(90deg, var(--a), #ec4899); transition: width .08s; }
       #time { font-size: 28px; font-weight: 700; color: #fff; }
       button { padding: 10px 22px; border: 0; border-radius: 10px; font-size: 14px; font-weight: 700; cursor: pointer; color: #fff; }
       #stop { background: #dc2626; }
@@ -20,6 +22,20 @@
       .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #ef4444; margin-right: 6px;
         animation: p 1s ease-in-out infinite; }
       @keyframes p { 50% { opacity: .3; } }
+    
+      @keyframes vtShift { 0% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } 100% { background-position: 0% 50%; } }
+      @keyframes vtGlow { 0% { transform: translate(-20%, -20%); } 50% { transform: translate(30%, 40%); } 100% { transform: translate(-20%, -20%); } }
+      @keyframes vtFade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+      header { background: linear-gradient(120deg, var(--h1), var(--h2), var(--h1)) !important; background-size: 220% 220% !important; animation: vtShift 9s ease infinite; }
+      body { position: relative; isolation: isolate; }
+      body::before { content: ""; position: fixed; width: 420px; height: 420px; left: 0; top: 0; z-index: -1; pointer-events: none;
+        background: radial-gradient(circle, color-mix(in srgb, var(--a) 14%, transparent), transparent 70%); animation: vtGlow 16s ease-in-out infinite; }
+      main > * { animation: vtFade .3s ease both; }
+      button { transition: transform .15s ease, background .2s ease, box-shadow .2s ease; }
+      button:hover:not(:disabled) { transform: translateY(-1px); }
+      button:active:not(:disabled) { transform: scale(.97); }
+      textarea:focus, input:focus, select:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--a) 22%, transparent); }
+      @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
     </style>
   </head>
   <body>
@@ -31,6 +47,8 @@
       <button id="stop" disabled>■ Stop</button>
       <button id="cancel">Cancel</button>
     </div>
+    <script src="themes.js"></script>
+    <script src="theme-apply.js"></script>
     <script src="record.js"></script>
   </body>
 </html>

@@ -1,4 +1,4 @@
-// Voice Translator — background service worker.
+// Replingo — background service worker.
 // Right-click menu + calls to Google Gemini with the user's OWN free API key. Nothing goes to any other server.
 
 importScripts("languages.js");
@@ -7,7 +7,7 @@ const API = "https://generativelanguage.googleapis.com/v1beta";
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 
 chrome.runtime.onInstalled.addListener((details) => {
-  chrome.contextMenus.create({ id: "vt-translate", title: "Translate & explain", contexts: ["selection"] });
+  chrome.contextMenus.create({ id: "vt-translate", title: "Replingo: Translate & reply", contexts: ["selection"] });
   // First install: open the settings page so the user can choose a language and add their key.
   if (details.reason === "install") chrome.runtime.openOptionsPage();
 });

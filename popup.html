@@ -3,31 +3,47 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Voice Translator — Settings</title>
+    <title>Replingo — Settings</title>
     <style>
+      :root { --a:#3b82f6; --a2:#60a5fa; --al:#93c5fd; --h1:#1d4ed8; --h2:#0ea5e9; --on:#ffffff; }
+
       * { box-sizing: border-box; font-family: "Segoe UI", system-ui, sans-serif; }
-      body { margin: 0; min-width: 340px; background: #0f0d24; color: #e8e6f5; }
-      header { padding: 14px 16px; background: linear-gradient(90deg, #1e1b4b, #5b21b6); }
+      body { margin: 0; min-width: 340px; background: #0b1120; color: #e5e7eb; }
+      header { padding: 14px 16px; background: linear-gradient(90deg, var(--h1), var(--h2)); }
       h1 { margin: 0; font-size: 16px; }
-      header p { margin: 4px 0 0; font-size: 12px; color: #d8d2ff; }
+      header p { margin: 4px 0 0; font-size: 12px; color: #e2e8f0; }
       main { padding: 14px 16px; display: grid; gap: 12px; max-width: 460px; }
-      label { display: grid; gap: 4px; font-size: 12px; font-weight: 600; color: #c9c4ef; }
+      label { display: grid; gap: 4px; font-size: 12px; font-weight: 600; color: #cbd5e1; }
       select, input[type="password"], input[type="range"] { width: 100%; }
-      textarea { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,.18); background: #1b1840; color: #fff; font-size: 13px; resize: vertical; font-weight: 400; }
+      textarea { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,.18); background: #1f2937; color: #fff; font-size: 13px; resize: vertical; font-weight: 400; }
       select, input[type="password"] { padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,.18);
-        background: #1b1840; color: #fff; font-size: 13px; }
+        background: #1f2937; color: #fff; font-size: 13px; }
       .check { display: flex; align-items: center; gap: 8px; font-weight: 500; }
-      .hint { font-size: 11px; font-weight: 400; color: #9d98c9; }
-      a { color: #b39dff; }
-      button { padding: 10px; border: 0; border-radius: 8px; background: #7c3aed; color: #fff; font-weight: 700; cursor: pointer; }
-      button:hover { background: #6d28d9; }
+      .hint { font-size: 11px; font-weight: 400; color: #8b98ab; }
+      a { color: var(--al); }
+      button { padding: 10px; border: 0; border-radius: 8px; background: var(--a); color: var(--on); font-weight: 700; cursor: pointer; }
+      button:hover { background: var(--a2); }
       #saved { font-size: 12px; color: #86efac; min-height: 16px; margin: 0; }
-      .how { font-size: 12px; color: #c9c4ef; line-height: 1.5; margin: 0; padding: 10px; background: rgba(255,255,255,.05); border-radius: 8px; }
+      .how { font-size: 12px; color: #cbd5e1; line-height: 1.5; margin: 0; padding: 10px; background: rgba(255,255,255,.05); border-radius: 8px; }
+    
+      @keyframes vtShift { 0% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } 100% { background-position: 0% 50%; } }
+      @keyframes vtGlow { 0% { transform: translate(-20%, -20%); } 50% { transform: translate(30%, 40%); } 100% { transform: translate(-20%, -20%); } }
+      @keyframes vtFade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+      header { background: linear-gradient(120deg, var(--h1), var(--h2), var(--h1)) !important; background-size: 220% 220% !important; animation: vtShift 9s ease infinite; }
+      body { position: relative; isolation: isolate; }
+      body::before { content: ""; position: fixed; width: 420px; height: 420px; left: 0; top: 0; z-index: -1; pointer-events: none;
+        background: radial-gradient(circle, color-mix(in srgb, var(--a) 14%, transparent), transparent 70%); animation: vtGlow 16s ease-in-out infinite; }
+      main > * { animation: vtFade .3s ease both; }
+      button { transition: transform .15s ease, background .2s ease, box-shadow .2s ease; }
+      button:hover:not(:disabled) { transform: translateY(-1px); }
+      button:active:not(:disabled) { transform: scale(.97); }
+      textarea:focus, input:focus, select:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--a) 22%, transparent); }
+      @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
     </style>
   </head>
   <body>
     <header>
-      <h1>Voice Translator</h1>
+      <h1>Replingo</h1>
       <p>Understand any language. Reply in theirs, just by speaking.</p>
     </header>
     <main>
@@ -50,11 +66,16 @@
         <span class="hint">The same voice reads every language.</span>
       </label>
       <label>
+        Colour theme
+        <select id="theme"></select>
+      </label>
+      <label>
         Reading speed
         <input type="range" id="rate" min="0.6" max="1.4" step="0.1" />
       </label>
       <label class="check"><input type="checkbox" id="showMic" /> Show the 🎤 mic button on text boxes</label>
       <label class="check"><input type="checkbox" id="showFab" /> Show the round translate button on every page</label>
+      <label class="check"><input type="checkbox" id="autoAll" /> Auto-translate chat messages on all websites</label>
       <label class="check"><input type="checkbox" id="knowEnglish" /> I understand English (auto-translate skips English messages)</label>
       <label>
         Quick replies (one per line)
@@ -83,6 +104,8 @@
         Shortcut: select text and press <em>Alt+T</em>. Screenshots: press <em>Win+Shift+S</em>, then paste into the round button's box.
       </p>
     </main>
+    <script src="themes.js"></script>
+    <script src="theme-apply.js"></script>
     <script src="languages.js"></script>
     <script src="popup.js"></script>
   </body>

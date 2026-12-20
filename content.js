@@ -1,4 +1,4 @@
-// Voice Translator — runs on web pages.
+// Replingo — runs on web pages.
 // Right-click "Translate & explain" opens a card:
 //   their message (with its own voice) on top, your translation (with your voice) below,
 //   and a reply box: speak or type in ANY language, get the reply in THEIR language.
@@ -119,34 +119,34 @@
       `
       :host { all: initial; }
       * { box-sizing: border-box; font-family: "Segoe UI", system-ui, sans-serif; }
-      .card { position: fixed; width: 360px; max-width: calc(100vw - 16px); background: #12102b; color: #e8e6f5;
+      .card { position: fixed; width: 360px; max-width: calc(100vw - 16px); background: #111827; color: #e5e7eb;
         border: 1px solid rgba(255,255,255,.14); border-radius: 14px; box-shadow: 0 12px 40px rgba(0,0,0,.45);
         overflow: hidden; font-size: 14px; line-height: 1.45; }
       .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px;
-        background: linear-gradient(90deg, #1e1b4b, #5b21b6); font-size: 12px; font-weight: 600; }
+        background: linear-gradient(90deg, var(--h1), var(--h2)); font-size: 12px; font-weight: 600; }
       .body { padding: 10px 12px; max-height: 70vh; overflow-y: auto; }
       .sec { padding: 8px 0; }
       .sec + .sec { border-top: 1px solid rgba(255,255,255,.08); }
       .bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
-      .label { font-size: 11px; text-transform: uppercase; letter-spacing: .4px; color: #a5a1d6; margin: 0; }
-      .orig { margin: 0; white-space: pre-wrap; word-wrap: break-word; color: #cfcbef; max-height: 96px; overflow-y: auto; }
+      .label { font-size: 11px; text-transform: uppercase; letter-spacing: .4px; color: #94a3b8; margin: 0; }
+      .orig { margin: 0; white-space: pre-wrap; word-wrap: break-word; color: #cbd5e1; max-height: 96px; overflow-y: auto; }
       .tr { margin: 0; white-space: pre-wrap; word-wrap: break-word; font-size: 15px; font-weight: 600; color: #fff; }
-      .meaning { margin: 6px 0 0; color: #b9b4e3; font-size: 12.5px; font-style: italic; }
+      .meaning { margin: 6px 0 0; color: #a7b3c4; font-size: 12.5px; font-style: italic; }
       button { cursor: pointer; border: 0; border-radius: 8px; padding: 5px 10px; font-size: 12px; font-weight: 600;
         background: rgba(255,255,255,.1); color: #fff; white-space: nowrap; }
       button:hover { background: rgba(255,255,255,.2); }
       button:disabled { opacity: .55; cursor: default; }
-      button.primary { background: #7c3aed; }
-      button.primary:hover { background: #6d28d9; }
+      button.primary { background: var(--a); color: var(--on); }
+      button.primary:hover { background: var(--a2); }
       button.rec { background: #dc2626; }
       button.x { background: transparent; padding: 2px 6px; font-size: 14px; }
       textarea { width: 100%; min-height: 54px; resize: vertical; border-radius: 8px; border: 1px solid rgba(255,255,255,.18);
-        background: #1b1840; color: #fff; padding: 8px; font-size: 13px; outline: none; }
-      textarea:focus { border-color: #8b5cf6; }
+        background: #1f2937; color: #fff; padding: 8px; font-size: 13px; outline: none; }
+      textarea:focus { border-color: var(--a); }
       .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-      .out { margin-top: 8px; padding: 8px; border-radius: 8px; background: rgba(124,58,237,.18); border: 1px solid rgba(139,92,246,.4);
+      .out { margin-top: 8px; padding: 8px; border-radius: 8px; background: color-mix(in srgb, var(--a) 18%, transparent); border: 1px solid color-mix(in srgb, var(--a) 45%, transparent);
         white-space: pre-wrap; word-wrap: break-word; color: #fff; }
-      .status { font-size: 12px; color: #a5a1d6; margin: 6px 0 0; min-height: 0; }
+      .status { font-size: 12px; color: #94a3b8; margin: 6px 0 0; min-height: 0; }
       .error { color: #fca5a5; }
       .spin { display: inline-block; width: 13px; height: 13px; border: 2px solid rgba(255,255,255,.25);
         border-top-color: #fff; border-radius: 50%; animation: s .8s linear infinite; vertical-align: -2px; margin-right: 6px; }
@@ -155,9 +155,9 @@
         animation: p 1s ease-in-out infinite; }
       @keyframes p { 50% { opacity: .3; } }
       .mic { position: fixed; width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center;
-        justify-content: center; padding: 0; background: #7c3aed; box-shadow: 0 4px 14px rgba(0,0,0,.35); font-size: 15px; }
-      .mic:hover { background: #6d28d9; }
-      select { background: #1f1b45; color: #fff; border: 1px solid rgba(255,255,255,.2); border-radius: 6px; padding: 3px 6px; font-size: 12px; }
+        justify-content: center; padding: 0; background: var(--a); box-shadow: 0 4px 14px rgba(0,0,0,.35); font-size: 15px; }
+      .mic:hover { background: var(--a2); }
+      select { background: #1f2937; color: #fff; border: 1px solid rgba(255,255,255,.2); border-radius: 6px; padding: 3px 6px; font-size: 12px; }
       .fab { position: fixed; right: 18px; width: 48px; height: 48px; padding: 0; border-radius: 50%; background: transparent;
         box-shadow: 0 6px 20px rgba(0,0,0,.4); cursor: grab; touch-action: none; }
       .fab:hover { transform: scale(1.06); background: transparent; }
@@ -165,12 +165,44 @@
         border: 1px solid rgba(248,113,113,.55); color: #fecaca; font-size: 12.5px; }
       .sugg { padding: 8px; border-radius: 8px; background: rgba(255,255,255,.06); margin-top: 6px; }
       .sugg .theirs { margin: 2px 0 0; color: #fff; white-space: pre-wrap; }
-      .chk { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #cfcbef; margin-top: 8px; cursor: pointer; }
-      .chk input { accent-color: #8b5cf6; margin: 0; }
+      .chk { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #cbd5e1; margin-top: 8px; cursor: pointer; }
+      .chk input { accent-color: var(--a); margin: 0; }
+
+      /* ---- motion: soft and alive ---- */
+      @keyframes vtIn { from { opacity: 0; transform: translateY(10px) scale(.97); } to { opacity: 1; transform: none; } }
+      @keyframes vtFade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+      @keyframes vtShift { 0% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } 100% { background-position: 0% 50%; } }
+      @keyframes vtGlow { 0% { transform: translate(-30%, -30%); } 50% { transform: translate(10%, 15%); } 100% { transform: translate(-30%, -30%); } }
+      @keyframes vtRing { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--a) 55%, transparent); } 70% { box-shadow: 0 0 0 14px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+      .card { animation: vtIn .22s cubic-bezier(.2,.8,.2,1); isolation: isolate; }
+      .card::before { content: ""; position: absolute; width: 260px; height: 260px; left: 0; top: 0; z-index: -1; pointer-events: none;
+        background: radial-gradient(circle, color-mix(in srgb, var(--a) 16%, transparent), transparent 70%); animation: vtGlow 14s ease-in-out infinite; }
+      .head { background: linear-gradient(120deg, var(--h1), var(--h2), var(--h1)) !important; background-size: 220% 220% !important; animation: vtShift 9s ease infinite; }
+      button { transition: transform .15s ease, background .2s ease, box-shadow .2s ease, filter .2s ease; }
+      button:hover:not(:disabled) { transform: translateY(-1px); }
+      button:active:not(:disabled) { transform: translateY(0) scale(.97); }
+      button.primary:hover:not(:disabled) { box-shadow: 0 6px 18px color-mix(in srgb, var(--a) 45%, transparent); }
+      .sec, .sugg, .out, .warn { animation: vtFade .25s ease both; }
+      .sugg:nth-child(2) { animation-delay: .05s; } .sugg:nth-child(3) { animation-delay: .1s; }
+      textarea, select { transition: border-color .2s ease, box-shadow .2s ease; }
+      textarea:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--a) 22%, transparent); }
+      .fab { animation: vtRing 2.8s ease-out infinite; transition: transform .2s ease; }
+      .fab:hover { transform: scale(1.08) rotate(-4deg); }
+      @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
       .fab img { width: 48px; height: 48px; display: block; border-radius: 50%; pointer-events: none; }
     `,
     ),
   );
+  // colour theme (changes live when you pick another one in Settings)
+  const themeStyle = el("style", {}, `:host { ${vtThemeVars("ocean")} }`);
+  root.append(themeStyle);
+  let accent = VT_THEMES.ocean.a;
+  const applyTheme = (id) => {
+    themeStyle.textContent = `:host { ${vtThemeVars(id)} }`;
+    accent = (VT_THEMES[id] || VT_THEMES.ocean).a;
+  };
+  chrome.storage.sync.get({ theme: "ocean" }).then(({ theme }) => applyTheme(theme)).catch(() => {});
+  chrome.storage.onChanged.addListener((ch, area) => area === "sync" && ch.theme && applyTheme(ch.theme.newValue));
   document.documentElement.append(host);
 
   // Drag a card by its top bar; once moved by hand it stays where you put it.
@@ -541,7 +573,7 @@
     let meta = { readerName: "", readerSpeech: "en-US", rate: 1 };
     let result = parse("");
 
-    const title = el("span", {}, "Voice Translator");
+    const title = el("span", {}, "Replingo");
     const origLabel = el("p", { class: "label" }, "Their message");
     const origBtn = el("button", { title: "Listen in their language", onclick: (e) => void speak(text, speechCodeFor(result.code), meta.rate, e.currentTarget) }, "🔊");
     const trLabel = el("p", { class: "label" }, "Translation");
@@ -697,7 +729,7 @@
     recPanel = el(
       "div",
       { class: "card", role: "dialog", "aria-label": "Your reply" },
-      el("div", { class: "head" }, el("span", {}, "Voice Translator — reply"), el("button", { class: "x", onclick: closeRecorder }, "✕")),
+      el("div", { class: "head" }, el("span", {}, "Replingo — reply"), el("button", { class: "x", onclick: closeRecorder }, "✕")),
       el("div", { class: "body" }, reply.section),
     );
     root.append(recPanel);
@@ -763,7 +795,7 @@
     card = el(
       "div",
       { class: "card", role: "dialog", "aria-label": "Translate a message" },
-      el("div", { class: "head" }, el("span", {}, "Voice Translator"), el("button", { class: "x", title: "Close", onclick: closeCard }, "✕")),
+      el("div", { class: "head" }, el("span", {}, "Replingo"), el("button", { class: "x", title: "Close", onclick: closeCard }, "✕")),
       el("div", { class: "body" }, box, shot, el("div", { class: "row" }, el("button", { class: "primary", onclick: go }, "Translate")), autoToggle()),
     );
     root.append(card);
@@ -776,7 +808,7 @@
 
   function showFab() {
     if (fab) return;
-    fab = el("button", { class: "fab", title: "Voice Translator — translate a message", "aria-label": "Voice Translator" });
+    fab = el("button", { class: "fab", title: "Replingo — translate a message", "aria-label": "Replingo" });
     fab.append(el("img", { src: chrome.runtime.getURL("icons/icon128.png"), alt: "" }));
     fab.style.bottom = `${fabBottom}px`;
     // Drag up/down to move it; a short click opens the paste box.
@@ -835,6 +867,13 @@
   })();
 
   function autoToggle() {
+    const all = el("input", { type: "checkbox" });
+    chrome.storage.sync.get({ autoAll: false }).then(({ autoAll }) => (all.checked = Boolean(autoAll))).catch(() => {});
+    all.addEventListener("change", () => chrome.storage.sync.set({ autoAll: all.checked }).catch(() => {}));
+    return el("div", {}, siteToggle(), el("label", { class: "chk" }, all, "Auto-translate on ALL websites (WhatsApp, Fiverr, Discord…)"));
+  }
+
+  function siteToggle() {
     const input = el("input", { type: "checkbox" });
     chrome.storage.sync.get({ autoSites: [] }).then(({ autoSites }) => (input.checked = autoSites.includes(siteKey))).catch(() => {});
     input.addEventListener("change", async () => {
@@ -844,7 +883,7 @@
       else set.delete(siteKey);
       await chrome.storage.sync.set({ autoSites: [...set] });
     });
-    return el("label", { class: "chk" }, input, `Auto-translate new chat messages on ${siteKey}`);
+    return el("label", { class: "chk" }, input, `Auto-translate chat messages on ${siteKey}`);
   }
 
   const COMMON_EN = new Set(
@@ -899,12 +938,12 @@
         const risk = scamCheck(b.text);
         const line = document.createElement("div");
         line.setAttribute("data-vt-tr", "");
-        line.title = "Voice Translator — click for replies";
+        line.title = "Replingo — click for replies";
         line.style.cssText =
           "display:block;margin:3px 0 0;padding:2px 0 0 6px;border-left:2px solid " +
-          (risk.length ? "#ef4444" : "#8b5cf6") +
+          (risk.length ? "#ef4444" : accent) +
           ";font:italic 12.5px/1.4 'Segoe UI',system-ui,sans-serif;color:" +
-          (risk.length ? "#ef4444" : "#8b5cf6") +
+          (risk.length ? "#ef4444" : accent) +
           ";cursor:pointer;white-space:pre-wrap;";
         line.textContent = (risk.length ? "⚠ " : "🌐 ") + it.translation;
         line.addEventListener("click", (ev) => {
@@ -927,9 +966,11 @@
   }
 
   async function applyAuto() {
-    const { autoSites = [], knowEnglish: ke = true } = await chrome.storage.sync.get({ autoSites: [], knowEnglish: true }).catch(() => ({}));
+    const { autoSites = [], autoAll = false, knowEnglish: ke = true } = await chrome.storage.sync
+      .get({ autoSites: [], autoAll: false, knowEnglish: true })
+      .catch(() => ({}));
     knowEnglish = ke !== false;
-    const on = autoSites.includes(siteKey);
+    const on = Boolean(autoAll) || autoSites.includes(siteKey);
     if (on === autoOn) return;
     autoOn = on;
     if (on) {
@@ -945,7 +986,7 @@
   }
   void applyAuto();
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "sync" && (changes.autoSites || changes.knowEnglish)) void applyAuto();
+    if (area === "sync" && (changes.autoSites || changes.autoAll || changes.knowEnglish)) void applyAuto();
   });
 
   // ---------- closing ----------
