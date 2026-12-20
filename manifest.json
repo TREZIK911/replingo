@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Voice Translator",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Chat helper for marketplace sellers: translate any language, auto-translate chats, ready replies, scam alerts, and speak your reply in their language.",
   "icons": {
     "16": "icons/icon16.png",

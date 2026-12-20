@@ -169,7 +169,37 @@
   );
   document.documentElement.append(host);
 
+  // Drag a card by its top bar; once moved by hand it stays where you put it.
+  function makeDraggable(node) {
+    const head = node.querySelector(".head");
+    if (!head) return;
+    head.style.cursor = "move";
+    head.style.touchAction = "none";
+    let sx = 0, sy = 0, ox = 0, oy = 0, dragging = false;
+    head.addEventListener("pointerdown", (e) => {
+      if (e.target.closest("button,select,input")) return;
+      dragging = true;
+      sx = e.clientX;
+      sy = e.clientY;
+      const r = node.getBoundingClientRect();
+      ox = r.left;
+      oy = r.top;
+      head.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    head.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      const x = Math.min(window.innerWidth - 60, Math.max(-node.offsetWidth + 60, ox + e.clientX - sx));
+      const y = Math.min(window.innerHeight - 30, Math.max(0, oy + e.clientY - sy));
+      node.style.left = `${x}px`;
+      node.style.top = `${y}px`;
+      node.dataset.dragged = "1";
+    });
+    head.addEventListener("pointerup", () => (dragging = false));
+  }
+
   function place(node, rect, width, gap = 8) {
+    if (node.dataset.dragged) return;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const left = Math.min(Math.max(8, rect.left), vw - width - 8);
@@ -184,7 +214,7 @@
   }
 
   // ---------- reply box (used in the card and by the text-box mic) ----------
-  async function buildReplySection(target, onDone) {
+  async function buildReplySection(target, onDone, autoInsert = false) {
     const res = await ask({ type: "vt-settings" });
     const s = res.ok ? res.settings : { myLang: "en", replyLang: "en" };
     const me = vtLanguage(s.myLang);
@@ -216,6 +246,15 @@
     const goBtn = el("button", { class: "primary" }, "Translate reply");
 
     function showResult(text) {
+      if (autoInsert && target && target.isConnected && text) {
+        insertText(target, text);
+        status.classList.remove("error");
+        status.textContent = "✓ Written in the chat box. Check it and press send.";
+        out.textContent = text;
+        out.hidden = false;
+        setTimeout(() => onDone?.(), 1800);
+        return;
+      }
       status.textContent = "";
       status.classList.remove("error");
       out.textContent = text;
@@ -328,7 +367,7 @@
             { class: "sugg" },
             el("p", { class: "label" }, kinds[s.kind] || s.kind),
             el("p", { class: "theirs" }, s.theirs),
-            el("p", { class: "meaning" }, s.mine),
+            el("p", { class: "meaning" }, `Means: ${s.mine}`),
             el(
               "div",
               { class: "row" },
@@ -348,7 +387,7 @@
                 "Copy",
               ),
               target && target.isConnected ? el("button", { onclick: () => { insertText(target, s.theirs); closeCard(); } }, "Put in reply box") : null,
-              el("button", { title: "Listen", onclick: (e) => void speak(s.theirs, speechCodeFor(result.code), meta.rate, e.currentTarget) }, "🔊"),
+              el("button", { title: "Listen in your language", onclick: (e) => void speak(s.mine, meta.readerSpeech, meta.rate, e.currentTarget) }, "🔊"),
             ),
           ),
         ),
@@ -440,11 +479,21 @@
       body,
     );
     root.append(card);
+    makeDraggable(card);
     place(card, rect, 360);
 
     // Stream the translation: words appear as soon as they arrive.
     let full = "";
-    port = chrome.runtime.connect({ name: "vt-translate" });
+    let finished = false;
+    try {
+      port = chrome.runtime.connect({ name: "vt-translate" });
+    } catch {
+      trText.replaceChildren(el("span", { class: "error" }, "Extension was updated. Press F5 to reload this page."));
+      return;
+    }
+    port.onDisconnect.addListener(() => {
+      if (!finished && card) trText.replaceChildren(el("span", { class: "error" }, "Extension was updated. Press F5 to reload this page."));
+    });
     port.onMessage.addListener(async (m) => {
       if (!card) return;
       if (m.type === "meta") {
@@ -460,6 +509,7 @@
         if (result.translation) trText.textContent = result.translation;
         meaning.textContent = result.meaning;
       } else if (m.type === "done") {
+        finished = true;
         result = parse(full);
         if (!result.translation) trText.textContent = full.trim() || "No translation.";
         listenBtn.disabled = false;
@@ -473,6 +523,7 @@
       } else if (m.type === "retry") {
         if (!full) trText.replaceChildren(el("span", { class: "spin" }), "Google is slow, trying again…");
       } else if (m.type === "error") {
+        finished = true;
         trText.replaceChildren(el("span", { class: "error" }, m.error));
       }
     });
@@ -543,7 +594,7 @@
     const target = micTarget;
     if (!target) return;
     closeRecorder();
-    const reply = await buildReplySection(target, closeRecorder);
+    const reply = await buildReplySection(target, closeRecorder, true);
     recCleanup = reply.stopListening;
     recPanel = el(
       "div",
@@ -552,6 +603,7 @@
       el("div", { class: "body" }, reply.section),
     );
     root.append(recPanel);
+    makeDraggable(recPanel);
     place(recPanel, target.getBoundingClientRect(), 360);
   }
 
@@ -587,6 +639,7 @@
       el("div", { class: "body" }, box, el("div", { class: "row" }, el("button", { class: "primary", onclick: go }, "Translate")), autoToggle()),
     );
     root.append(card);
+    makeDraggable(card);
     const r = fab.getBoundingClientRect();
     card.style.left = `${Math.max(8, r.left - 368)}px`;
     card.style.top = `${Math.max(8, r.bottom - 170)}px`;
