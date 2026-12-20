@@ -39,6 +39,28 @@
     return hit ? hit.speech : c || "en-US";
   }
 
+  // ---------- scam alert (checked on this computer, instantly, no AI needed) ----------
+  function scamCheck(text) {
+    const t = String(text || "").toLowerCase();
+    const found = [];
+    if (
+      /\b(whats\s?app|telegram|t\.me|discord|skype|signal|wechat|snapchat|instagram|messenger|line id|kik)\b/.test(t) ||
+      /\+?\d[\d\s().-]{9,}\d/.test(t) ||
+      /[\w.+-]+@[\w-]+\.[a-z]{2,}/.test(t)
+    )
+      found.push("wants to talk outside the site");
+    if (
+      /\b(paypal|friends?\s*(and|&|n)\s*family|f&f|crypto|usdt|btc|bitcoin|binance|bank transfer|wire transfer|payoneer|skrill|cash ?app|venmo|zelle|western union)\b/.test(t) ||
+      /(outside|off)[\s-]*(of\s+)?(the\s+)?(site|platform|eldorado|g2g|fiverr|marketplace)|pay (you )?direct(ly)?|direct payment|cheaper (outside|if you)/.test(t)
+    )
+      found.push("talks about paying outside the site");
+    if (/(https?:\/\/|www\.)\S+/.test(t)) found.push("has a link (don't log in or download from it)");
+    if (/\b(password|passcode|verification code|otp|2fa|login code|security code|recovery code|seed phrase)\b/.test(t))
+      found.push("asks for a password or code");
+    return found;
+  }
+  const warnText = (found) => `⚠ Careful: this message ${found.join(", ")}. Marketplaces only protect you inside their own chat and payment.`;
+
   // ---------- reading aloud (shared code in audio.js: same chosen voice for every language) ----------
   const speak = (text, lang, rate, button) => VT_AUDIO.speak(ask, text, lang, rate, button);
   const stopSpeaking = () => VT_AUDIO.stop();
@@ -135,6 +157,12 @@
       .fab { position: fixed; right: 18px; width: 48px; height: 48px; padding: 0; border-radius: 50%; background: transparent;
         box-shadow: 0 6px 20px rgba(0,0,0,.4); cursor: grab; touch-action: none; }
       .fab:hover { transform: scale(1.06); background: transparent; }
+      .warn { margin: 6px 0 0; padding: 7px 9px; border-radius: 8px; background: rgba(220,38,38,.18);
+        border: 1px solid rgba(248,113,113,.55); color: #fecaca; font-size: 12.5px; }
+      .sugg { padding: 8px; border-radius: 8px; background: rgba(255,255,255,.06); margin-top: 6px; }
+      .sugg .theirs { margin: 2px 0 0; color: #fff; white-space: pre-wrap; }
+      .chk { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #cfcbef; margin-top: 8px; cursor: pointer; }
+      .chk input { accent-color: #8b5cf6; margin: 0; }
       .fab img { width: 48px; height: 48px; display: block; border-radius: 50%; pointer-events: none; }
     `,
     ),
@@ -173,6 +201,16 @@
     out.hidden = true;
     const outRow = el("div", { class: "row" });
     outRow.hidden = true;
+
+    const toneSelect = el(
+      "select",
+      { "aria-label": "Tone", title: "How the reply should sound" },
+      el("option", { value: "friendly" }, "Friendly"),
+      el("option", { value: "professional" }, "Professional"),
+      el("option", { value: "short" }, "Short"),
+    );
+    chrome.storage.sync.get({ tone: "friendly" }).then(({ tone }) => (toneSelect.value = tone)).catch(() => {});
+    toneSelect.addEventListener("change", () => chrome.storage.sync.set({ tone: toneSelect.value }).catch(() => {}));
 
     const micBtn = el("button", { title: "Speak in any language" }, "🎤 Speak");
     const goBtn = el("button", { class: "primary" }, "Translate reply");
@@ -221,7 +259,7 @@
       status.classList.remove("error");
       status.replaceChildren(el("span", { class: "spin" }), "Writing your reply…");
       const opt = toSelect.selectedOptions[0];
-      const r = await ask({ type: "vt-reply", text: said, to: toSelect.value, toName: opt ? opt.textContent : "" });
+      const r = await ask({ type: "vt-reply", text: said, to: toSelect.value, toName: opt ? opt.textContent : "", tone: toneSelect.value });
       goBtn.disabled = false;
       if (!r.ok) showError(r.error);
       else showResult(r.text);
@@ -242,7 +280,7 @@
         } else if (msg.error) showError(msg.error);
         else status.textContent = "";
       };
-      const r = await ask({ type: "vt-record-start", to: toSelect.value, toName: opt ? opt.textContent : "" });
+      const r = await ask({ type: "vt-record-start", to: toSelect.value, toName: opt ? opt.textContent : "", tone: toneSelect.value });
       if (!r.ok) {
         onRecordResult = null;
         micBtn.disabled = false;
@@ -255,7 +293,7 @@
     const section = el(
       "div",
       { class: "sec" },
-      el("div", { class: "bar" }, el("p", { class: "label" }, "Your reply in"), toSelect),
+      el("div", { class: "bar" }, el("p", { class: "label" }, "Your reply in"), el("div", { class: "row", style: "margin:0" }, toneSelect, toSelect)),
       input,
       el("div", { class: "row" }, micBtn, goBtn),
       status,
@@ -263,6 +301,60 @@
       outRow,
     );
     return { section, stopListening: () => {} };
+  }
+
+  // ---------- ready replies (3 suggestions) ----------
+  function buildSuggestions(text, result, meta, target) {
+    const list = el("div");
+    const status = el("p", { class: "status" });
+    const kinds = { answer: "Answer", deal: "Make a deal", no: "Polite no" };
+    const btn = el("button", {}, "💡 Suggest 3 replies");
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      status.classList.remove("error");
+      status.replaceChildren(el("span", { class: "spin" }), "Thinking of replies…");
+      const r = await ask({ type: "vt-suggest", text, from: result.code, fromName: result.name });
+      btn.disabled = false;
+      if (!r.ok) {
+        status.textContent = r.error;
+        status.classList.add("error");
+        return;
+      }
+      status.textContent = "";
+      list.replaceChildren(
+        ...r.replies.map((s) =>
+          el(
+            "div",
+            { class: "sugg" },
+            el("p", { class: "label" }, kinds[s.kind] || s.kind),
+            el("p", { class: "theirs" }, s.theirs),
+            el("p", { class: "meaning" }, s.mine),
+            el(
+              "div",
+              { class: "row" },
+              el(
+                "button",
+                {
+                  class: "primary",
+                  onclick: async (e) => {
+                    try {
+                      await navigator.clipboard.writeText(s.theirs);
+                      e.currentTarget.textContent = "Copied ✓";
+                    } catch {
+                      e.currentTarget.textContent = "Copy failed";
+                    }
+                  },
+                },
+                "Copy",
+              ),
+              target && target.isConnected ? el("button", { onclick: () => { insertText(target, s.theirs); closeCard(); } }, "Put in reply box") : null,
+              el("button", { title: "Listen", onclick: (e) => void speak(s.theirs, speechCodeFor(result.code), meta.rate, e.currentTarget) }, "🔊"),
+            ),
+          ),
+        ),
+      );
+    });
+    return el("div", { class: "sec" }, btn, status, list);
   }
 
   // ---------- 1) translation card ----------
@@ -332,7 +424,13 @@
     const body = el(
       "div",
       { class: "body" },
-      el("div", { class: "sec" }, el("div", { class: "bar" }, origLabel, origBtn), el("p", { class: "orig" }, text)),
+      el(
+        "div",
+        { class: "sec" },
+        el("div", { class: "bar" }, origLabel, origBtn),
+        el("p", { class: "orig" }, text),
+        scamCheck(text).length ? el("p", { class: "warn" }, warnText(scamCheck(text))) : null,
+      ),
       el("div", { class: "sec" }, el("div", { class: "bar" }, trLabel, listenBtn), trText, meaning),
     );
     card = el(
@@ -366,6 +464,7 @@
         if (!result.translation) trText.textContent = full.trim() || "No translation.";
         listenBtn.disabled = false;
         if (result.code) lastSource = { code: result.code, name: result.name || result.code };
+        body.append(buildSuggestions(text, result, meta, replyTarget));
         const reply = await buildReplySection(replyTarget, closeCard);
         if (!card) return;
         cardCleanup = reply.stopListening;
@@ -485,7 +584,7 @@
       "div",
       { class: "card", role: "dialog", "aria-label": "Translate a message" },
       el("div", { class: "head" }, el("span", {}, "Voice Translator"), el("button", { class: "x", title: "Close", onclick: closeCard }, "✕")),
-      el("div", { class: "body" }, box, el("div", { class: "row" }, el("button", { class: "primary", onclick: go }, "Translate"))),
+      el("div", { class: "body" }, box, el("div", { class: "row" }, el("button", { class: "primary", onclick: go }, "Translate")), autoToggle()),
     );
     root.append(card);
     const r = fab.getBoundingClientRect();
@@ -543,6 +642,130 @@
   if (window.top === window) void applyFabSetting();
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "sync" && changes.showFab && window.top === window) void applyFabSetting();
+  });
+
+  // ---------- 4) auto-translate new chat messages (only on sites you switch it on for) ----------
+  const siteKey = (() => {
+    try {
+      const a = location.ancestorOrigins; // chats are often inside an iframe: use the main site's name
+      if (a && a.length) return new URL(a[a.length - 1]).hostname;
+    } catch {}
+    return location.hostname;
+  })();
+
+  function autoToggle() {
+    const input = el("input", { type: "checkbox" });
+    chrome.storage.sync.get({ autoSites: [] }).then(({ autoSites }) => (input.checked = autoSites.includes(siteKey))).catch(() => {});
+    input.addEventListener("change", async () => {
+      const { autoSites = [] } = await chrome.storage.sync.get({ autoSites: [] });
+      const set = new Set(autoSites);
+      if (input.checked) set.add(siteKey);
+      else set.delete(siteKey);
+      await chrome.storage.sync.set({ autoSites: [...set] });
+    });
+    return el("label", { class: "chk" }, input, `Auto-translate new chat messages on ${siteKey}`);
+  }
+
+  const COMMON_EN = new Set(
+    "the a an and or but is are was were be been i you he she we they it this that to of in on for with my your our me us him her them do does did not no yes ok okay please thanks thank hi hello hey can could will would should what when where why how which who have has had just get got send sent order price account delivery done sure good fine bro sir there here now time".split(" "),
+  );
+  function looksEnglish(text) {
+    if (/[^\x00-\x7F’‘“”…]/.test(text)) return false;
+    const words = text.toLowerCase().match(/[a-z']+/g) || [];
+    if (!words.length) return true;
+    if (words.length <= 2) return true; // labels, names, "ok bro": not worth a request
+    return words.filter((w) => COMMON_EN.has(w)).length / words.length >= 0.25;
+  }
+
+  const SKIP = "script,style,noscript,textarea,input,select,button,code,pre,svg,nav,header,footer,[contenteditable=''],[contenteditable='true'],[data-vt-tr]";
+  const done = new WeakSet();
+  const doneText = new Set();
+  let autoOn = false;
+  let knowEnglish = true;
+  let observer = null;
+  let queue = [];
+  let timer = null;
+
+  function blockOf(textNode) {
+    let e = textNode.parentElement;
+    for (let i = 0; e && i < 4 && getComputedStyle(e).display.startsWith("inline"); i++) e = e.parentElement;
+    return e;
+  }
+
+  function consider(e) {
+    if (!e || done.has(e) || e === host || e === document.body || e === document.documentElement) return;
+    if (e.closest(SKIP)) return;
+    const text = (e.innerText || "").trim();
+    if (text.length < 2 || text.length > 600 || !/\p{L}{2,}/u.test(text)) return;
+    if (e.children.length > 6) return; // a big container, not one message
+    if (doneText.has(text)) return;
+    if (knowEnglish && looksEnglish(text)) return;
+    done.add(e);
+    doneText.add(text);
+    queue.push({ e, text });
+    clearTimeout(timer);
+    timer = setTimeout(flush, 600);
+  }
+
+  async function flush() {
+    const batch = queue.splice(0, 12);
+    if (!batch.length) return;
+    const r = await ask({ type: "vt-batch", texts: batch.map((b) => b.text) });
+    if (r.ok) {
+      batch.forEach((b, i) => {
+        const it = r.items[i];
+        if (!it || it.same || !it.translation || !b.e.isConnected) return;
+        const risk = scamCheck(b.text);
+        const line = document.createElement("div");
+        line.setAttribute("data-vt-tr", "");
+        line.title = "Voice Translator — click for replies";
+        line.style.cssText =
+          "display:block;margin:3px 0 0;padding:2px 0 0 6px;border-left:2px solid " +
+          (risk.length ? "#ef4444" : "#8b5cf6") +
+          ";font:italic 12.5px/1.4 'Segoe UI',system-ui,sans-serif;color:" +
+          (risk.length ? "#ef4444" : "#8b5cf6") +
+          ";cursor:pointer;white-space:pre-wrap;";
+        line.textContent = (risk.length ? "⚠ " : "🌐 ") + it.translation;
+        line.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          const rc = line.getBoundingClientRect();
+          void showTranslation(b.text, { left: rc.left, top: rc.top, bottom: rc.bottom });
+        });
+        b.e.append(line);
+      });
+    }
+    if (queue.length) timer = setTimeout(flush, 300);
+  }
+
+  function scan(node) {
+    if (node.nodeType === 3) return consider(blockOf(node));
+    if (node.nodeType !== 1 || node === host || node.closest?.(SKIP)) return;
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    let t;
+    let n = 0;
+    while ((t = walker.nextNode()) && n++ < 200) if (t.nodeValue.trim()) consider(blockOf(t));
+  }
+
+  async function applyAuto() {
+    const { autoSites = [], knowEnglish: ke = true } = await chrome.storage.sync.get({ autoSites: [], knowEnglish: true }).catch(() => ({}));
+    knowEnglish = ke !== false;
+    const on = autoSites.includes(siteKey);
+    if (on === autoOn) return;
+    autoOn = on;
+    if (on) {
+      observer = new MutationObserver((muts) => {
+        for (const m of muts) for (const node of m.addedNodes) scan(node);
+      });
+      observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
+    } else {
+      observer?.disconnect();
+      observer = null;
+      document.querySelectorAll("[data-vt-tr]").forEach((x) => x.remove());
+    }
+  }
+  void applyAuto();
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "sync" && (changes.autoSites || changes.knowEnglish)) void applyAuto();
   });
 
   // ---------- closing ----------

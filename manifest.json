@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Voice Translator",
-  "version": "0.8.3",
-  "description": "Select any text to translate it, understand it and hear it read aloud. Speak in your language and it writes the reply in theirs.",
+  "version": "0.9.0",
+  "description": "Chat helper for marketplace sellers: translate any language, auto-translate chats, ready replies, scam alerts, and speak your reply in their language.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -33,7 +33,7 @@
         "content.js"
       ],
       "run_at": "document_idle",
-      "all_frames": false
+      "all_frames": true
     }
   ],
   "side_panel": {

@@ -17,11 +17,12 @@ chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() =>
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId !== "vt-translate" || !tab?.id || !info.selectionText) return;
-  chrome.tabs.sendMessage(tab.id, { type: "vt-show-translation", text: info.selectionText }).catch(() => {});
+  // only the frame where the text was selected (chats are often inside an iframe)
+  chrome.tabs.sendMessage(tab.id, { type: "vt-show-translation", text: info.selectionText }, { frameId: info.frameId || 0 }).catch(() => {});
 });
 
 async function getSettings() {
-  const sync = await chrome.storage.sync.get({ myLang: "en", replyLang: "en", rate: 1, showMic: true, showFab: true, voice: "female" });
+  const sync = await chrome.storage.sync.get({ myLang: "en", replyLang: "en", rate: 1, showMic: true, showFab: true, voice: "female", tone: "friendly" });
   const local = await chrome.storage.local.get({ apiKey: "", model: "" });
   return { ...sync, ...local };
 }
@@ -239,13 +240,24 @@ chrome.runtime.onConnect.addListener((port) => {
 });
 
 // ---------- 2) reply: what you said (any language) -> their language ----------
-async function writeReply(said, toCode, toName) {
+const TONES = {
+  friendly: "natural, friendly and polite, like a real person chatting",
+  professional: "professional and polite, like an experienced seller writing to a customer: clear, confident, correct grammar, no slang",
+  short: "very short and polite: one short sentence if possible",
+};
+async function toneText(tone) {
+  if (!tone) tone = (await getSettings()).tone;
+  return TONES[tone] || TONES.friendly;
+}
+
+async function writeReply(said, toCode, toName, tone) {
   const known = VT_LANGUAGES.find((l) => l.id === toCode);
   const target = known ? langLabel(known) : toName || toCode || "English";
+  const style = await toneText(tone);
   const prompt = `Turn what the user said into a chat message they can send.
 ${CONTEXT}
 The user may have spoken or typed in any language (Urdu, Hindi, English, Arabic, Roman Urdu or mixed). Write the message in ${target}.
-Keep the exact meaning. Make it natural, friendly and polite, like a real person chatting. Fix grammar and speech-to-text mistakes.
+Keep the exact meaning. Make it ${style}. Fix grammar and speech-to-text mistakes.
 Do not add greetings, signatures or explanations that the user did not say.
 
 What the user said:
@@ -262,15 +274,69 @@ Reply with JSON only: {"text": "the message"}`;
   }
 }
 
+// ---------- 2c) three ready replies for a message ----------
+async function suggestReplies(text, fromCode, fromName) {
+  const s = await getSettings();
+  const me = vtLanguage(s.myLang);
+  const known = VT_LANGUAGES.find((l) => l.id === fromCode);
+  const theirs = known ? langLabel(known) : fromName || fromCode || "the same language as the message";
+  const style = await toneText();
+  const prompt = `The user is a seller on an online marketplace. Suggest 3 replies to the buyer's message.
+${CONTEXT}
+Make each reply ${style}. Never promise anything risky (no payment or contact outside the marketplace).
+1) "answer": a helpful, positive answer.
+2) "deal": move toward a deal (price, offer, delivery time or next step).
+3) "no": a polite no or a careful answer if the request is risky.
+For each give "theirs" (the reply written in ${theirs}) and "mine" (the same reply in ${langLabel(me)}, so the seller understands it).
+
+Buyer's message:
+"""${text.slice(0, 3000)}"""
+
+Reply with JSON only: {"replies": [{"kind": "answer", "theirs": "...", "mine": "..."}, {"kind": "deal", ...}, {"kind": "no", ...}]}`;
+  const res = await request(prompt, { json: true });
+  const data = await res.json();
+  const raw = (data.candidates?.[0]?.content?.parts || []).map((p) => (p.thought ? "" : p.text || "")).join("");
+  try {
+    return (JSON.parse(raw).replies || []).slice(0, 3).map((r) => ({ kind: String(r.kind || ""), theirs: String(r.theirs || ""), mine: String(r.mine || "") }));
+  } catch {
+    throw new FriendlyError("Could not make suggestions. Please try again.");
+  }
+}
+
+// ---------- 2d) auto-translate: many short chat messages in one request ----------
+async function batchTranslate(texts) {
+  if (!texts.length) return [];
+  const s = await getSettings();
+  const me = vtLanguage(s.myLang);
+  const prompt = `Translate each chat message for the reader.
+${CONTEXT}
+Reader's language: ${langLabel(me)}.
+For each message, in the same order: if it is already in the reader's language (or has no real words), give {"same": true}. Otherwise give {"same": false, "translation": "..."}.
+
+Messages (JSON array):
+${JSON.stringify(texts)}
+
+Reply with JSON only: {"items": [ ... one object per message ... ]}`;
+  const res = await request(prompt, { json: true });
+  const data = await res.json();
+  const raw = (data.candidates?.[0]?.content?.parts || []).map((p) => (p.thought ? "" : p.text || "")).join("");
+  try {
+    return (JSON.parse(raw).items || []).map((it) => ({ same: Boolean(it?.same), translation: String(it?.translation || "") }));
+  } catch {
+    return [];
+  }
+}
+
 // ---------- 2b) spoken reply: audio -> what you said + the reply in their language ----------
-async function replyFromAudio(audio, mime, toCode, toName) {
+async function replyFromAudio(audio, mime, toCode, toName, tone) {
   const known = VT_LANGUAGES.find((l) => l.id === toCode);
   const target = known ? langLabel(known) : toName || toCode || "English";
+  const style = await toneText(tone);
   const prompt = `Listen to the user's voice message.
 ${CONTEXT}
 The user may speak Urdu, Hindi, English, Arabic or a mix of languages.
 1) "said": write exactly what the user said, in the language they spoke (write Urdu or Hindi in simple Roman letters).
-2) "text": turn it into a chat message in ${target}. Keep the exact meaning, make it natural, friendly and polite like a real person chatting, fix mistakes, and do not add greetings or explanations the user did not say.
+2) "text": turn it into a chat message in ${target}. Keep the exact meaning, make it ${style}, fix mistakes, and do not add greetings or explanations the user did not say.
 Reply with JSON only: {"said": "...", "text": "..."}`;
   const res = await request([{ inlineData: { mimeType: mime || "audio/webm", data: audio } }, { text: prompt }], { json: true });
   const data = await res.json();
@@ -308,7 +374,7 @@ chrome.windows.onRemoved.addListener((windowId) => {
   }
 });
 
-async function startRecording(tabId, to, toName) {
+async function startRecording(tabId, to, toName, tone) {
   if (recording) finishRecording({ type: "vt-record-cancel" });
   const win = await chrome.windows.create({
     url: chrome.runtime.getURL("record.html"),
@@ -317,7 +383,7 @@ async function startRecording(tabId, to, toName) {
     height: 320,
     focused: true,
   });
-  recording = { tabId, windowId: win.id, to, toName, done: false };
+  recording = { tabId, windowId: win.id, to, toName, tone, done: false };
 }
 
 // ---------- 3) read aloud when the computer has no voice for a language ----------
@@ -368,10 +434,12 @@ async function speakWithGemini(text) {
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   const run = async () => {
-    if (msg?.type === "vt-reply") return { ok: true, text: await writeReply(String(msg.text || ""), msg.to, msg.toName) };
+    if (msg?.type === "vt-reply") return { ok: true, text: await writeReply(String(msg.text || ""), msg.to, msg.toName, msg.tone) };
+    if (msg?.type === "vt-suggest") return { ok: true, replies: await suggestReplies(String(msg.text || ""), msg.from, msg.fromName) };
+    if (msg?.type === "vt-batch") return { ok: true, items: await batchTranslate((msg.texts || []).map(String).slice(0, 12)) };
     if (msg?.type === "vt-tts") return { ok: true, ...(await speakWithGemini(String(msg.text || ""))) };
     if (msg?.type === "vt-record-start") {
-      await startRecording(_sender.tab?.id ?? null, msg.to, msg.toName);
+      await startRecording(_sender.tab?.id ?? null, msg.to, msg.toName, msg.tone);
       return { ok: true };
     }
     if (msg?.type === "vt-record-cancel") {
@@ -382,7 +450,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const r = recording;
       if (!r) return { ok: false };
       try {
-        const out = await replyFromAudio(String(msg.audio || ""), msg.mime, r.to, r.toName);
+        const out = await replyFromAudio(String(msg.audio || ""), msg.mime, r.to, r.toName, r.tone);
         finishRecording({ type: "vt-recorded", said: out.said, text: out.text });
       } catch (e) {
         finishRecording({ type: "vt-record-cancel", error: e instanceof FriendlyError ? e.message : "Something went wrong." });
