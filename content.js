@@ -36,18 +36,77 @@
     return hit ? hit.speech : c || "en-US";
   }
 
-  function speak(text, lang, rate) {
-    if (!("speechSynthesis" in window) || !text) return;
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = lang;
-    u.rate = rate || 1;
-    const voices = speechSynthesis.getVoices();
+  // Voices load a moment after the page opens; wait for them (max 1.5 s).
+  function loadVoices() {
+    return new Promise((resolve) => {
+      if (!("speechSynthesis" in window)) return resolve([]);
+      const now = speechSynthesis.getVoices();
+      if (now.length) return resolve(now);
+      const done = () => resolve(speechSynthesis.getVoices());
+      speechSynthesis.addEventListener("voiceschanged", done, { once: true });
+      setTimeout(done, 1500);
+    });
+  }
+
+  // Raw PCM from Gemini -> a playable WAV file.
+  function pcmToWav(base64, mime) {
+    const rate = Number((/rate=(\d+)/.exec(mime) || [])[1]) || 24000;
+    const pcm = Uint8Array.from(atob(base64), (ch) => ch.charCodeAt(0));
+    const buf = new ArrayBuffer(44 + pcm.length);
+    const v = new DataView(buf);
+    const w = (o, s) => [...s].forEach((ch, k) => v.setUint8(o + k, ch.charCodeAt(0)));
+    w(0, "RIFF"); v.setUint32(4, 36 + pcm.length, true); w(8, "WAVE"); w(12, "fmt ");
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    w(36, "data"); v.setUint32(40, pcm.length, true);
+    new Uint8Array(buf, 44).set(pcm);
+    return new Blob([buf], { type: "audio/wav" });
+  }
+
+  let player = null;
+  function stopSpeaking() {
+    if ("speechSynthesis" in window) speechSynthesis.cancel();
+    if (player) {
+      player.pause();
+      URL.revokeObjectURL(player.src);
+      player = null;
+    }
+  }
+
+  /** Reads text aloud: the computer's own voice if it has one for this language, else a Gemini voice. */
+  async function speak(text, lang, rate, button) {
+    if (!text) return;
+    stopSpeaking();
+    const voices = await loadVoices();
     const prefix = lang.split("-")[0];
-    const same = voices.filter((v) => v.lang === lang || v.lang.startsWith(prefix));
-    // Google's online voices sound the most natural; prefer them.
-    u.voice = same.find((v) => /google/i.test(v.name)) || same[0] || null;
-    speechSynthesis.speak(u);
+    const same = voices.filter((v) => v.lang === lang || v.lang.toLowerCase().startsWith(prefix));
+    if (same.length) {
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = lang;
+      u.rate = rate || 1;
+      // Google's online voices sound the most natural; prefer them.
+      u.voice = same.find((v) => /google/i.test(v.name)) || same[0];
+      speechSynthesis.speak(u);
+      return;
+    }
+    const label = button ? button.textContent : "";
+    if (button) {
+      button.disabled = true;
+      button.textContent = "Loading voice…";
+    }
+    const res = await ask({ type: "vt-tts", text });
+    if (button) {
+      button.disabled = false;
+      button.textContent = label;
+    }
+    if (!res.ok) {
+      if (button) button.title = res.error || "";
+      if (button) button.textContent = "No voice ✕";
+      return;
+    }
+    player = new Audio(URL.createObjectURL(pcmToWav(res.audio, res.mime)));
+    player.playbackRate = rate || 1;
+    void player.play();
   }
   if ("speechSynthesis" in window) speechSynthesis.getVoices(); // loads the voice list early
 
@@ -115,7 +174,7 @@
   function closeCard() {
     card?.remove();
     card = null;
-    if ("speechSynthesis" in window) speechSynthesis.cancel();
+    stopSpeaking();
   }
 
   async function showTranslation(text) {
@@ -159,8 +218,8 @@
       el(
         "div",
         { class: "row" },
-        el("button", { class: "primary", onclick: () => speak(d.speech, d.readerSpeech, d.rate) }, "🔊 Listen"),
-        el("button", { onclick: () => speak(text, sourceSpeech, d.rate) }, "🔊 Original"),
+        el("button", { class: "primary", onclick: (e) => void speak(d.speech, d.readerSpeech, d.rate, e.currentTarget) }, "🔊 Listen"),
+        el("button", { onclick: (e) => void speak(text, sourceSpeech, d.rate, e.currentTarget) }, "🔊 Original"),
         el(
           "button",
           {

@@ -122,6 +122,44 @@ async function askGemini(prompt) {
   }
 }
 
+// Read-aloud fallback when the computer has no voice for a language: Gemini makes the audio.
+let ttsModel = null;
+async function speakWithGemini(text) {
+  const s = await getSettings();
+  if (!s.apiKey) throw new FriendlyError("Add your free Gemini API key in the extension settings.");
+  if (!ttsModel) {
+    const res = await fetch(`${API}/models?pageSize=200`, { headers: { "x-goog-api-key": s.apiKey } });
+    const data = res.ok ? await res.json() : { models: [] };
+    const version = (name) => parseFloat((/gemini-(\d+(?:\.\d+)?)/.exec(name) || [])[1] || "0");
+    const tts = (data.models || [])
+      .map((m) => m.name.replace(/^models\//, ""))
+      .filter((n) => /tts/i.test(n) && /flash/i.test(n))
+      .sort((a, c) => version(c) - version(a));
+    ttsModel = tts[0] || null;
+  }
+  if (!ttsModel) throw new FriendlyError("No voice is available for this language on this computer.");
+  const res = await fetch(`${API}/models/${encodeURIComponent(ttsModel)}:generateContent`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": s.apiKey },
+    body: JSON.stringify({
+      contents: [{ role: "user", parts: [{ text: `Read this aloud in a calm, friendly voice:\n${text.slice(0, 1500)}` }] }],
+      generationConfig: {
+        responseModalities: ["AUDIO"],
+        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } },
+      },
+    }),
+  });
+  if (res.status === 429) throw new FriendlyError("Free voice limit reached for now. Try again in a minute.");
+  if (!res.ok) {
+    if (res.status === 404) ttsModel = null;
+    throw new FriendlyError(`Could not make the voice (error ${res.status}).`);
+  }
+  const data = await res.json();
+  const part = (data.candidates?.[0]?.content?.parts || []).find((p) => p.inlineData?.data);
+  if (!part) throw new FriendlyError("Could not make the voice. Please try again.");
+  return { audio: part.inlineData.data, mime: part.inlineData.mimeType || "audio/L16;rate=24000" };
+}
+
 function langLabel(lang) {
   return lang.id === "ur-Latn" ? "Roman Urdu (Urdu written in English letters, NOT Urdu script)" : lang.name.replace(/\s*\(.*\)$/, "");
 }
@@ -180,6 +218,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   const run = async () => {
     if (msg?.type === "vt-translate") return { ok: true, data: await translate(String(msg.text || "")) };
     if (msg?.type === "vt-reply") return { ok: true, text: await writeReply(String(msg.text || ""), msg.to) };
+    if (msg?.type === "vt-tts") return { ok: true, ...(await speakWithGemini(String(msg.text || ""))) };
     if (msg?.type === "vt-settings") {
       // Never send the API key to web pages: only what the page script needs.
       const { myLang, replyLang, rate, showMic, apiKey } = await getSettings();
