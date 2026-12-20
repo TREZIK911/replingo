@@ -20,15 +20,20 @@ var VT_AUDIO = (() => {
       for (let j = i; j < end; j++) sum += samples[j] * samples[j];
       rms.push(Math.sqrt(sum / Math.max(1, end - i)));
     }
+    // Typical speech loudness = median of the clearly-voiced windows; the tail hiss is far below it.
     const loudest = Math.max(1, ...rms);
+    const voiced = rms.filter((x) => x > loudest * 0.1).sort((x, y) => x - y);
+    const typical = voiced.length ? voiced[Math.floor(voiced.length / 2)] : loudest;
+    const threshold = typical * 0.35;
     let lastSpeech = rms.length - 1;
-    while (lastSpeech > 0 && rms[lastSpeech] < loudest * 0.12) lastSpeech--;
-    const cut = Math.min(samples.length, (lastSpeech + 1) * win + Math.round(rate * 0.08));
+    while (lastSpeech > 0 && rms[lastSpeech] < threshold) lastSpeech--;
+    const cut = Math.min(samples.length, (lastSpeech + 1) * win + Math.round(rate * 0.05));
     const out = samples.slice(0, cut);
-    const fade = Math.min(out.length, Math.round(rate * 0.12));
+    const fade = Math.min(out.length, Math.round(rate * 0.1));
     for (let i = 0; i < fade; i++) {
       const k = out.length - 1 - i;
-      out[k] = Math.round(out[k] * (i / fade) * (i / fade));
+      const g = i / fade;
+      out[k] = Math.round(out[k] * g * g);
     }
 
     const pcm = new Uint8Array(out.buffer);

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Voice Translator",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Select any text to translate it, understand it and hear it read aloud. Speak in your language and it writes the reply in theirs.",
   "icons": {
     "16": "icons/icon16.png",
@@ -39,5 +39,15 @@
   "side_panel": {
     "default_path": "panel.html"
   },
-  "options_page": "popup.html"
+  "options_page": "popup.html",
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "icons/icon128.png"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ]
 }

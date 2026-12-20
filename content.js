@@ -132,6 +132,10 @@
         justify-content: center; padding: 0; background: #7c3aed; box-shadow: 0 4px 14px rgba(0,0,0,.35); font-size: 15px; }
       .mic:hover { background: #6d28d9; }
       select { background: #1f1b45; color: #fff; border: 1px solid rgba(255,255,255,.2); border-radius: 6px; padding: 3px 6px; font-size: 12px; }
+      .fab { position: fixed; right: 18px; width: 48px; height: 48px; padding: 0; border-radius: 50%; background: transparent;
+        box-shadow: 0 6px 20px rgba(0,0,0,.4); cursor: grab; touch-action: none; }
+      .fab:hover { transform: scale(1.06); background: transparent; }
+      .fab img { width: 48px; height: 48px; display: block; border-radius: 50%; pointer-events: none; }
     `,
     ),
   );
@@ -299,11 +303,11 @@
     };
   }
 
-  async function showTranslation(text) {
+  async function showTranslation(text, anchor) {
     closeCard();
+    let rect = anchor || { left: window.innerWidth / 2 - 180, top: 80, bottom: 80 };
     const sel = window.getSelection();
-    let rect = { left: window.innerWidth / 2 - 180, top: 80, bottom: 80 };
-    if (sel && sel.rangeCount) {
+    if (!anchor && sel && sel.rangeCount) {
       const r = sel.getRangeAt(0).getBoundingClientRect();
       if (r.width || r.height) rect = r;
     }
@@ -451,6 +455,95 @@
     root.append(recPanel);
     place(recPanel, target.getBoundingClientRect(), 360);
   }
+
+  // ---------- 3) floating button: paste a message and translate (no right-click needed) ----------
+  let fab = null;
+  let fabBottom = 96;
+
+  function fabRect() {
+    const r = fab.getBoundingClientRect();
+    // open the card to the left of the button
+    return { left: r.left - 320, top: r.top, bottom: r.top - 8, right: r.right };
+  }
+
+  function openPasteBox() {
+    closeCard();
+    const selected = String(window.getSelection() || "").trim();
+    const box = el("textarea", { placeholder: "Paste or type their message…" });
+    box.value = selected;
+    const go = () => {
+      const text = box.value.trim();
+      if (text) void showTranslation(text, fabRect());
+    };
+    box.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        go();
+      }
+    });
+    card = el(
+      "div",
+      { class: "card", role: "dialog", "aria-label": "Translate a message" },
+      el("div", { class: "head" }, el("span", {}, "Voice Translator"), el("button", { class: "x", title: "Close", onclick: closeCard }, "✕")),
+      el("div", { class: "body" }, box, el("div", { class: "row" }, el("button", { class: "primary", onclick: go }, "Translate"))),
+    );
+    root.append(card);
+    const r = fab.getBoundingClientRect();
+    card.style.left = `${Math.max(8, r.left - 368)}px`;
+    card.style.top = `${Math.max(8, r.bottom - 170)}px`;
+    box.focus();
+  }
+
+  function showFab() {
+    if (fab) return;
+    fab = el("button", { class: "fab", title: "Voice Translator — translate a message", "aria-label": "Voice Translator" });
+    fab.append(el("img", { src: chrome.runtime.getURL("icons/icon128.png"), alt: "" }));
+    fab.style.bottom = `${fabBottom}px`;
+    // Drag up/down to move it; a short click opens the paste box.
+    let startY = 0;
+    let startBottom = 0;
+    let moved = false;
+    fab.addEventListener("pointerdown", (e) => {
+      startY = e.clientY;
+      startBottom = fabBottom;
+      moved = false;
+      fab.setPointerCapture(e.pointerId);
+    });
+    fab.addEventListener("pointermove", (e) => {
+      if (!fab.hasPointerCapture(e.pointerId)) return;
+      const dy = startY - e.clientY;
+      if (Math.abs(dy) > 4) moved = true;
+      if (!moved) return;
+      fabBottom = Math.min(window.innerHeight - 60, Math.max(8, startBottom + dy));
+      fab.style.bottom = `${fabBottom}px`;
+    });
+    fab.addEventListener("pointerup", () => {
+      if (moved) chrome.storage.local.set({ fabBottom }).catch(() => {});
+    });
+    fab.addEventListener("click", () => {
+      if (moved) return;
+      if (card) closeCard();
+      else openPasteBox();
+    });
+    root.append(fab);
+  }
+
+  function hideFab() {
+    fab?.remove();
+    fab = null;
+  }
+
+  async function applyFabSetting() {
+    const res = await ask({ type: "vt-settings" });
+    const { fabBottom: saved } = await chrome.storage.local.get({ fabBottom: 96 }).catch(() => ({ fabBottom: 96 }));
+    fabBottom = Number(saved) || 96;
+    if (res.ok && res.settings.showFab) showFab();
+    else hideFab();
+  }
+  if (window.top === window) void applyFabSetting();
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "sync" && changes.showFab && window.top === window) void applyFabSetting();
+  });
 
   // ---------- closing ----------
   document.addEventListener("keydown", (e) => {

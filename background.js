@@ -21,7 +21,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 });
 
 async function getSettings() {
-  const sync = await chrome.storage.sync.get({ myLang: "en", replyLang: "en", rate: 1, showMic: true, voice: "female" });
+  const sync = await chrome.storage.sync.get({ myLang: "en", replyLang: "en", rate: 1, showMic: true, showFab: true, voice: "female" });
   const local = await chrome.storage.local.get({ apiKey: "", model: "" });
   return { ...sync, ...local };
 }
@@ -29,7 +29,16 @@ async function getSettings() {
 class FriendlyError extends Error {}
 
 // ---------- Gemini requests ----------
-let thinkingOff = true; // newer models "think" before answering (slow); translation does not need it
+// Newer models "think" before answering (slow); translation does not need it.
+// Remembered per model, so a model that refuses the setting is never asked twice.
+let noThinkingRefused = null; // Set of model names (loaded from storage)
+async function refusedSet() {
+  if (!noThinkingRefused) {
+    const { noThinkingRefused: list = [] } = await chrome.storage.local.get({ noThinkingRefused: [] });
+    noThinkingRefused = new Set(list);
+  }
+  return noThinkingRefused;
+}
 
 function thinkingConfig(model) {
   return /gemini-2\./.test(model) ? { thinkingBudget: 0 } : { thinkingLevel: "minimal" };
@@ -51,11 +60,14 @@ async function postModel(apiKey, model, prompt, { stream = false, json = false, 
         },
       }),
     });
-  let res = await send(thinkingOff);
-  if (thinkingOff && res.status === 400) {
+  const refused = await refusedSet();
+  const tryNoThinking = !refused.has(model);
+  let res = await send(tryNoThinking);
+  if (tryNoThinking && res.status === 400) {
     const reason = await res.clone().text().catch(() => "");
     if (/thinking/i.test(reason)) {
-      thinkingOff = false; // this model does not accept it: ask normally from now on
+      refused.add(model);
+      await chrome.storage.local.set({ noThinkingRefused: [...refused] });
       res = await send(false);
     }
   }
@@ -76,7 +88,13 @@ async function listModels(apiKey) {
         !/(image|tts|audio|live|embedding|thinking|exp)/i.test(m.name),
     )
     .map((m) => m.name.replace(/^models\//, ""))
-    .sort((a, b) => version(b) - version(a) || Number(/preview/i.test(a)) - Number(/preview/i.test(b)));
+    // Fast "lite" models first (translation needs speed), then newest, stable before preview.
+    .sort(
+      (a, b) =>
+        Number(/lite/i.test(b)) - Number(/lite/i.test(a)) ||
+        version(b) - version(a) ||
+        Number(/preview/i.test(a)) - Number(/preview/i.test(b)),
+    );
 }
 
 async function throwFor(res) {
@@ -149,7 +167,7 @@ Message:
   // stop waiting and ask another current model instead.
   const FIRST_WORD_MS = 6000;
   const tried = new Set();
-  let model = s.model || DEFAULT_MODEL;
+  let model = s.model && /lite/i.test(s.model) ? s.model : DEFAULT_MODEL;
   let others = null;
 
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -362,8 +380,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     }
     if (msg?.type === "vt-settings") {
       // Never send the API key to web pages: only what the page script needs.
-      const { myLang, replyLang, rate, showMic, voice, apiKey } = await getSettings();
-      return { ok: true, settings: { myLang, replyLang, rate, showMic, voice, hasKey: Boolean(apiKey) } };
+      const { myLang, replyLang, rate, showMic, showFab, voice, apiKey } = await getSettings();
+      return { ok: true, settings: { myLang, replyLang, rate, showMic, showFab, voice, hasKey: Boolean(apiKey) } };
     }
     return { ok: false, error: "Unknown request" };
   };

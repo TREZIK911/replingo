@@ -12,12 +12,13 @@ function fill(select, value) {
 }
 
 async function load() {
-  const sync = await chrome.storage.sync.get({ myLang: "en", replyLang: "en", rate: 1, showMic: true, voice: "female" });
+  const sync = await chrome.storage.sync.get({ myLang: "en", replyLang: "en", rate: 1, showMic: true, showFab: true, voice: "female" });
   const local = await chrome.storage.local.get({ apiKey: "" });
   fill($("myLang"), sync.myLang);
   fill($("replyLang"), sync.replyLang);
   $("rate").value = String(sync.rate);
   $("showMic").checked = Boolean(sync.showMic);
+  $("showFab").checked = Boolean(sync.showFab);
   $("voice").value = sync.voice === "male" ? "male" : "female";
   $("apiKey").value = local.apiKey;
 }
@@ -28,6 +29,7 @@ $("save").addEventListener("click", async () => {
     replyLang: $("replyLang").value,
     rate: Number($("rate").value) || 1,
     showMic: $("showMic").checked,
+    showFab: $("showFab").checked,
     voice: $("voice").value,
   });
   // The key is kept only on this computer (local storage), never synced.
