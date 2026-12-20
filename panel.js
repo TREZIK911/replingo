@@ -179,6 +179,10 @@ $("listenReply").addEventListener("click", (e) =>
   VT_AUDIO.speak(ask, replyText, speechCodeFor($("replyLang").value), settings.rate, e.currentTarget),
 );
 $("settings").addEventListener("click", () => chrome.runtime.openOptionsPage());
+
+// Floating round button on every page: on/off right here.
+chrome.storage.sync.get({ showFab: true }).then(({ showFab }) => ($("fabToggle").checked = Boolean(showFab)));
+$("fabToggle").addEventListener("change", (e) => chrome.storage.sync.set({ showFab: e.currentTarget.checked }));
 chrome.storage.onChanged.addListener((_changes, area) => area === "sync" && void loadSettings());
 
 void loadSettings();

@@ -39,12 +39,22 @@
       .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #ef4444; margin-right: 6px; animation: p 1s ease-in-out infinite; }
       @keyframes p { 50% { opacity: .3; } }
       [hidden] { display: none !important; }
+      .head-actions { display: flex; align-items: center; gap: 8px; }
+      .switch { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; cursor: pointer;
+        background: rgba(255,255,255,.12); padding: 4px 8px; border-radius: 999px; }
+      .switch input { accent-color: #a78bfa; margin: 0; cursor: pointer; }
     </style>
   </head>
   <body>
     <header>
       <h1><img src="icons/icon48.png" alt="" />Voice Translator</h1>
-      <button class="icon" id="settings" title="Settings">⚙</button>
+      <div class="head-actions">
+        <label class="switch" title="Show the round button on every page">
+          <input type="checkbox" id="fabToggle" />
+          <span>Floating button</span>
+        </label>
+        <button class="icon" id="settings" title="Settings">⚙</button>
+      </div>
     </header>
     <main>
       <section class="box">

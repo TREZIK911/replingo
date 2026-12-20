@@ -11,14 +11,21 @@ var VT_AUDIO = (() => {
     const bytes = Uint8Array.from(atob(base64), (ch) => ch.charCodeAt(0));
     const samples = new Int16Array(bytes.buffer, 0, Math.floor(bytes.length / 2));
 
-    // Loudness of every 20 ms window; speech is much louder than the hiss at the end.
+    // Per 20 ms window: loudness (rms) and "buzziness" (zero-crossing rate).
+    // The static at the end of Gemini audio is as loud as speech but crosses zero far more often.
     const win = Math.round(rate * 0.02);
     const rms = [];
+    const zcr = [];
     for (let i = 0; i < samples.length; i += win) {
       let sum = 0;
+      let crossings = 0;
       const end = Math.min(samples.length, i + win);
-      for (let j = i; j < end; j++) sum += samples[j] * samples[j];
+      for (let j = i; j < end; j++) {
+        sum += samples[j] * samples[j];
+        if (j > i && (samples[j] >= 0) !== (samples[j - 1] >= 0)) crossings++;
+      }
       rms.push(Math.sqrt(sum / Math.max(1, end - i)));
+      zcr.push(crossings / Math.max(1, end - i));
     }
     // Typical speech loudness = median of the clearly-voiced windows; the tail hiss is far below it.
     const loudest = Math.max(1, ...rms);
@@ -26,7 +33,8 @@ var VT_AUDIO = (() => {
     const typical = voiced.length ? voiced[Math.floor(voiced.length / 2)] : loudest;
     const threshold = typical * 0.35;
     let lastSpeech = rms.length - 1;
-    while (lastSpeech > 0 && rms[lastSpeech] < threshold) lastSpeech--;
+    const isTail = (k) => rms[k] < threshold || zcr[k] > 0.3; // quiet, or hiss/static
+    while (lastSpeech > 0 && isTail(lastSpeech)) lastSpeech--;
     const cut = Math.min(samples.length, (lastSpeech + 1) * win + Math.round(rate * 0.05));
     const out = samples.slice(0, cut);
     const fade = Math.min(out.length, Math.round(rate * 0.1));
