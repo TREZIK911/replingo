@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Voice Translator",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Select any text to translate it, understand it and hear it read aloud. Speak in your language and it writes the reply in theirs.",
   "icons": {
     "16": "icons/icon16.png",

@@ -340,8 +340,9 @@ async function speakWithGemini(text) {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": s.apiKey },
     body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text: text.slice(0, 1500) }] }],
+      contents: [{ role: "user", parts: [{ text: `Read this aloud exactly once, then stop with silence:\n${text.slice(0, 1500)}` }] }],
       generationConfig: {
+        temperature: 0.3,
         responseModalities: ["AUDIO"],
         speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: s.voice === "male" ? "Puck" : "Kore" } } },
       },

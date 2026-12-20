@@ -35,6 +35,22 @@ var VT_AUDIO = (() => {
     let lastSpeech = rms.length - 1;
     const isTail = (k) => rms[k] < threshold || zcr[k] > 0.3; // quiet, or hiss/static
     while (lastSpeech > 0 && isTail(lastSpeech)) lastSpeech--;
+    // Gemini sometimes adds a burst of garbled sound AFTER a short silence at the end.
+    // If the last ~1.2 s comes after a clear pause (≥ 250 ms), cut at that pause.
+    const quiet = (k) => rms[k] < typical * 0.12;
+    const winsPerSec = rate / win;
+    const tailMax = Math.round(1.2 * winsPerSec);
+    const gapMin = Math.round(0.25 * winsPerSec);
+    for (let k = lastSpeech; k > Math.max(0, lastSpeech - tailMax); k--) {
+      if (!quiet(k)) continue;
+      let g = k;
+      while (g > 0 && quiet(g - 1)) g--;
+      if (k - g + 1 >= gapMin && g > rms.length * 0.5) {
+        lastSpeech = g - 1;
+        break;
+      }
+      k = g;
+    }
     const cut = Math.min(samples.length, (lastSpeech + 1) * win + Math.round(rate * 0.05));
     const out = samples.slice(0, cut);
     const fade = Math.min(out.length, Math.round(rate * 0.1));
