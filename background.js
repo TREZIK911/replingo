@@ -322,37 +322,48 @@ async function startRecording(tabId, to, toName) {
 
 // ---------- 3) read aloud when the computer has no voice for a language ----------
 let ttsModel = null;
+let ttsModels = null; // all voice models on this key; each has its own free limit
 async function speakWithGemini(text) {
   const s = await getSettings();
   if (!s.apiKey) throw new FriendlyError("Add your free Gemini API key in the extension settings.");
-  if (!ttsModel) {
+  if (!ttsModels) {
     const res = await fetch(`${API}/models?pageSize=200`, { headers: { "x-goog-api-key": s.apiKey } });
     const data = res.ok ? await res.json() : { models: [] };
     const version = (name) => parseFloat((/gemini-(\d+(?:\.\d+)?)/.exec(name) || [])[1] || "0");
-    ttsModel =
-      (data.models || [])
-        .map((m) => m.name.replace(/^models\//, ""))
-        .filter((n) => /tts/i.test(n) && /flash/i.test(n))
-        .sort((a, b) => version(b) - version(a))[0] || null;
+    ttsModels = (data.models || [])
+      .map((m) => m.name.replace(/^models\//, ""))
+      .filter((n) => /tts/i.test(n))
+      .sort((a, b) => Number(/flash/i.test(b)) - Number(/flash/i.test(a)) || version(b) - version(a));
   }
-  if (!ttsModel) throw new FriendlyError("No voice is available for this language.");
-  const res = await fetch(`${API}/models/${encodeURIComponent(ttsModel)}:generateContent`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-goog-api-key": s.apiKey },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text: text.slice(0, 1500) }] }],
-      generationConfig: {
-        responseModalities: ["AUDIO"],
-        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: s.voice === "male" ? "Puck" : "Kore" } } },
-      },
-    }),
-  });
-  if (res.status === 404) ttsModel = null;
-  if (!res.ok) await throwFor(res);
-  const data = await res.json();
-  const part = (data.candidates?.[0]?.content?.parts || []).find((p) => p.inlineData?.data);
-  if (!part) throw new FriendlyError("Could not make the voice. Please try again.");
-  return { audio: part.inlineData.data, mime: part.inlineData.mimeType || "audio/L16;rate=24000" };
+  if (!ttsModels.length) {
+    ttsModels = null;
+    throw new FriendlyError("No Gemini voice is available on this API key.");
+  }
+  let last = null;
+  for (const model of ttsModels) {
+    const res = await fetch(`${API}/models/${encodeURIComponent(model)}:generateContent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": s.apiKey },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: text.slice(0, 1500) }] }],
+        generationConfig: {
+          responseModalities: ["AUDIO"],
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: s.voice === "male" ? "Puck" : "Kore" } } },
+        },
+      }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      const part = (data.candidates?.[0]?.content?.parts || []).find((p) => p.inlineData?.data);
+      if (part) return { audio: part.inlineData.data, mime: part.inlineData.mimeType || "audio/L16;rate=24000" };
+      continue;
+    }
+    last = res;
+    if (res.status === 401 || res.status === 403) break; // key problem: other models won't help
+  }
+  if (last && last.status === 429) throw new FriendlyError("Daily free voice limit used up. The voice will work again tomorrow.");
+  if (last) await throwFor(last);
+  throw new FriendlyError("Could not make the voice. Please try again.");
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {

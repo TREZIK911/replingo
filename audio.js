@@ -80,9 +80,17 @@ var VT_AUDIO = (() => {
     }
   }
 
-  function computerVoice(text, lang, rate) {
+  async function computerVoice(text, lang, rate) {
     if (!("speechSynthesis" in window)) return false;
-    const voices = speechSynthesis.getVoices();
+    let voices = speechSynthesis.getVoices();
+    if (!voices.length) {
+      // the voice list loads late the first time
+      await new Promise((r) => {
+        speechSynthesis.addEventListener("voiceschanged", r, { once: true });
+        setTimeout(r, 1500);
+      });
+      voices = speechSynthesis.getVoices();
+    }
     const prefix = lang.split("-")[0].toLowerCase();
     const same = voices.filter((v) => v.lang.toLowerCase() === lang.toLowerCase() || v.lang.toLowerCase().startsWith(prefix));
     if (!same.length) return false;
@@ -111,7 +119,13 @@ var VT_AUDIO = (() => {
         button.textContent = label;
       }
       if (!res.ok) {
-        if (!computerVoice(text, lang, rate) && button) button.title = res.error || "No voice available";
+        const spoke = await computerVoice(text, lang, rate);
+        if (button) {
+          // show WHY, visibly, for a few seconds
+          button.title = res.error || "No voice available";
+          button.textContent = spoke ? "🔊 (PC voice)" : `⚠ ${res.error || "No voice available"}`;
+          setTimeout(() => (button.textContent = label), spoke ? 3000 : 8000);
+        }
         return;
       }
       url = URL.createObjectURL(pcmToWav(res.audio, res.mime));
