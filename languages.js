@@ -1,9 +1,10 @@
 // Languages the user can pick. "speech" is the voice/mic language code used by Chrome.
-// Roman Urdu: shown in Latin letters, but spoken with an Urdu voice.
+// Urdu / Roman Urdu: Chrome and Windows usually have no Urdu voice, so they are read aloud with the
+// natural Google Hindi voice (spoken Hindi and Urdu sound almost the same).
 var VT_LANGUAGES = [
   { id: "en", name: "English", speech: "en-US" },
-  { id: "ur", name: "Urdu (اردو)", speech: "ur-PK" },
-  { id: "ur-Latn", name: "Roman Urdu", speech: "ur-PK" },
+  { id: "ur", name: "Urdu (اردو)", speech: "hi-IN", mic: "ur-PK" },
+  { id: "ur-Latn", name: "Roman Urdu", speech: "hi-IN", mic: "ur-PK" },
   { id: "hi", name: "Hindi", speech: "hi-IN" },
   { id: "ar", name: "Arabic", speech: "ar-SA" },
   { id: "tr", name: "Turkish", speech: "tr-TR" },

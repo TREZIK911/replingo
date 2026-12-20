@@ -5,7 +5,7 @@
 importScripts("languages.js");
 
 const API = "https://generativelanguage.googleapis.com/v1beta";
-const DEFAULT_MODEL = "gemini-2.5-flash";
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 
 chrome.runtime.onInstalled.addListener((details) => {
   chrome.contextMenus.create({
@@ -30,30 +30,49 @@ async function getSettings() {
 
 class FriendlyError extends Error {}
 
+let thinkingOff = true; // newer models "think" first (slow); translation does not need it
+
 async function callModel(apiKey, model, prompt) {
-  return fetch(`${API}/models/${encodeURIComponent(model)}:generateContent`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: { responseMimeType: "application/json", temperature: 0.3 },
-    }),
-  });
+  const send = (noThinking) =>
+    fetch(`${API}/models/${encodeURIComponent(model)}:generateContent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: {
+          responseMimeType: "application/json",
+          temperature: 0.3,
+          ...(noThinking ? { thinkingConfig: /gemini-2\./.test(model) ? { thinkingBudget: 0 } : { thinkingLevel: "minimal" } } : {}),
+        },
+      }),
+    });
+  let res = await send(thinkingOff);
+  if (thinkingOff && res.status === 400) {
+    // This model does not accept the "no thinking" setting: ask normally from now on.
+    const reason = await res.clone().text().catch(() => "");
+    if (/thinking/i.test(reason)) {
+      thinkingOff = false;
+      res = await send(false);
+    }
+  }
+  return res;
 }
 
-// If Google renames its models, pick a current "flash" model automatically.
-async function pickModel(apiKey) {
+// If Google renames or retires a model (or one is busy), try other current "flash" models, newest first.
+async function listModels(apiKey) {
   const res = await fetch(`${API}/models?pageSize=200`, { headers: { "x-goog-api-key": apiKey } });
-  if (!res.ok) return null;
+  if (!res.ok) return [];
   const data = await res.json();
-  const usable = (data.models || []).filter(
-    (m) =>
-      (m.supportedGenerationMethods || []).includes("generateContent") &&
-      /flash/i.test(m.name) &&
-      !/(image|tts|audio|live|embedding|thinking)/i.test(m.name),
-  );
-  usable.sort((a, b) => Number(/lite/i.test(a.name)) - Number(/lite/i.test(b.name)));
-  return usable.length ? usable[0].name.replace(/^models\//, "") : null;
+  const version = (name) => parseFloat((/gemini-(\d+(?:\.\d+)?)/.exec(name) || [])[1] || "0");
+  return (data.models || [])
+    .filter(
+      (m) =>
+        (m.supportedGenerationMethods || []).includes("generateContent") &&
+        /flash/i.test(m.name) &&
+        !/(image|tts|audio|live|embedding|thinking|exp)/i.test(m.name),
+    )
+    .map((m) => m.name.replace(/^models\//, ""))
+    .sort((a, b) => version(b) - version(a) || Number(/preview/i.test(a)) - Number(/preview/i.test(b)));
 }
 
 async function askGemini(prompt) {
@@ -62,19 +81,37 @@ async function askGemini(prompt) {
 
   let model = s.model || DEFAULT_MODEL;
   let res = await callModel(s.apiKey, model, prompt);
-  if (res.status === 404) {
-    const picked = await pickModel(s.apiKey);
-    if (picked) {
-      model = picked;
-      await chrome.storage.local.set({ model });
-      res = await callModel(s.apiKey, model, prompt);
+  // Model retired (404) or overloaded (500/503): try up to 4 other current models, newest first.
+  if (res.status === 404 || res.status === 500 || res.status === 503) {
+    const candidates = (await listModels(s.apiKey)).filter((m) => m !== model).slice(0, 4);
+    for (const next of candidates) {
+      res = await callModel(s.apiKey, next, prompt);
+      if (res.ok) {
+        model = next;
+        await chrome.storage.local.set({ model });
+        break;
+      }
+      if (res.status !== 404 && res.status !== 500 && res.status !== 503) break;
     }
   }
-  if (res.status === 400 || res.status === 401 || res.status === 403) {
+  if (res.status === 401 || res.status === 403) {
     throw new FriendlyError("Your Gemini API key was not accepted. Check it in the extension settings.");
   }
+  if (res.status === 400) {
+    let reason = "";
+    try {
+      reason = (await res.clone().json())?.error?.message || "";
+    } catch {}
+    if (/api key/i.test(reason)) throw new FriendlyError("Your Gemini API key was not accepted. Check it in the extension settings.");
+  }
   if (res.status === 429) throw new FriendlyError("Free limit reached for now. Please try again in a minute.");
-  if (!res.ok) throw new FriendlyError("The translator is busy. Please try again.");
+  if (!res.ok) {
+    let reason = "";
+    try {
+      reason = (await res.json())?.error?.message || "";
+    } catch {}
+    throw new FriendlyError(`Google could not answer (error ${res.status}${reason ? `: ${reason.slice(0, 160)}` : ""}). Please try again.`);
+  }
 
   const data = await res.json();
   const text = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("");
@@ -103,7 +140,11 @@ Reply with JSON only, with these keys:
 "source_code": the short language code of the message (like "ar", "en", "tr"),
 "translation": the message translated naturally into the reader's language,
 "meaning": one or two short, simple sentences in the reader's language that explain what the writer wants or means, including the tone (for example: asking a question, angry, friendly, urgent),
-"speech": the same translation written in the normal script of the reader's language, for reading aloud${me.id === "ur-Latn" ? " (use Urdu script here)" : ""}.
+"speech": ${
+    me.speech === "hi-IN" && me.id !== "hi"
+      ? "the same translation written in Hindi (Devanagari) script, using simple everyday words that sound natural to an Urdu speaker, so a Hindi voice can read it aloud"
+      : "the same translation written in the normal script of the reader's language, for reading aloud"
+  }.
 If the message is already in the reader's language, keep "translation" the same and still explain the meaning.`;
   const r = await askGemini(prompt);
   return {

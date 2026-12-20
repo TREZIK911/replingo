@@ -44,7 +44,9 @@
     u.rate = rate || 1;
     const voices = speechSynthesis.getVoices();
     const prefix = lang.split("-")[0];
-    u.voice = voices.find((v) => v.lang === lang) || voices.find((v) => v.lang.startsWith(prefix)) || null;
+    const same = voices.filter((v) => v.lang === lang || v.lang.startsWith(prefix));
+    // Google's online voices sound the most natural; prefer them.
+    u.voice = same.find((v) => /google/i.test(v.name)) || same[0] || null;
     speechSynthesis.speak(u);
   }
   if ("speechSynthesis" in window) speechSynthesis.getVoices(); // loads the voice list early
@@ -306,7 +308,7 @@
 
     let finalText = "";
     recognition = new SR();
-    recognition.lang = me.speech;
+    recognition.lang = me.mic || me.speech;
     recognition.continuous = true;
     recognition.interimResults = true;
     status.replaceChildren(el("span", { class: "dot" }), "Listening…");
