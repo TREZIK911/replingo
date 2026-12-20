@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Voice Translator",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Select any text to translate it, understand it and hear it read aloud. Speak in your language and it writes the reply in theirs.",
   "icons": {
     "16": "icons/icon16.png",
@@ -9,20 +9,35 @@
     "128": "icons/icon128.png"
   },
   "action": {
-    "default_title": "Voice Translator settings",
-    "default_popup": "popup.html"
+    "default_title": "Voice Translator"
   },
   "background": {
     "service_worker": "background.js"
   },
-  "permissions": ["contextMenus", "storage"],
-  "host_permissions": ["https://generativelanguage.googleapis.com/*"],
+  "permissions": [
+    "contextMenus",
+    "storage",
+    "sidePanel"
+  ],
+  "host_permissions": [
+    "https://generativelanguage.googleapis.com/*"
+  ],
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["languages.js", "content.js"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "languages.js",
+        "audio.js",
+        "content.js"
+      ],
       "run_at": "document_idle",
       "all_frames": false
     }
-  ]
+  ],
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "options_page": "popup.html"
 }

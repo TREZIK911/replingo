@@ -9,8 +9,11 @@ const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 chrome.runtime.onInstalled.addListener((details) => {
   chrome.contextMenus.create({ id: "vt-translate", title: "Translate & explain", contexts: ["selection"] });
   // First install: open the settings page so the user can choose a language and add their key.
-  if (details.reason === "install") chrome.tabs.create({ url: chrome.runtime.getURL("popup.html") });
+  if (details.reason === "install") chrome.runtime.openOptionsPage();
 });
+
+// Clicking the extension icon opens the side panel (paste a message, translate, reply).
+chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId !== "vt-translate" || !tab?.id || !info.selectionText) return;
@@ -18,7 +21,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 });
 
 async function getSettings() {
-  const sync = await chrome.storage.sync.get({ myLang: "en", replyLang: "en", rate: 1, showMic: true });
+  const sync = await chrome.storage.sync.get({ myLang: "en", replyLang: "en", rate: 1, showMic: true, voice: "female" });
   const local = await chrome.storage.local.get({ apiKey: "", model: "" });
   return { ...sync, ...local };
 }
@@ -32,11 +35,12 @@ function thinkingConfig(model) {
   return /gemini-2\./.test(model) ? { thinkingBudget: 0 } : { thinkingLevel: "minimal" };
 }
 
-async function postModel(apiKey, model, prompt, { stream = false, json = false } = {}) {
+async function postModel(apiKey, model, prompt, { stream = false, json = false, signal } = {}) {
   const url = `${API}/models/${encodeURIComponent(model)}:${stream ? "streamGenerateContent?alt=sse" : "generateContent"}`;
   const send = (noThinking) =>
     fetch(url, {
       method: "POST",
+      signal,
       headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
       body: JSON.stringify({
         contents: [{ role: "user", parts: typeof prompt === "string" ? [{ text: prompt }] : prompt }],
@@ -139,29 +143,69 @@ Message:
 """${text.slice(0, 4000)}"""`;
 
   post({ type: "meta", readerName: me.name, readerSpeech: me.speech, rate: Number(s.rate) || 1 });
-  const res = await request(prompt, { stream: true });
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let nl;
-    while ((nl = buffer.indexOf("\n")) >= 0) {
-      const line = buffer.slice(0, nl).trim();
-      buffer = buffer.slice(nl + 1);
-      if (!line.startsWith("data:")) continue;
-      try {
-        const chunk = JSON.parse(line.slice(5));
-        const delta = (chunk.candidates?.[0]?.content?.parts || []).map((p) => (p.thought ? "" : p.text || "")).join("");
-        if (delta) post({ type: "delta", text: delta });
-      } catch {
-        // partial line: ignore
+  if (!s.apiKey) throw new FriendlyError("Add your free Gemini API key in the extension settings (click the extension icon).");
+
+  // The free Gemini server is sometimes slow. If no word arrives within a few seconds,
+  // stop waiting and ask another current model instead.
+  const FIRST_WORD_MS = 6000;
+  const tried = new Set();
+  let model = s.model || DEFAULT_MODEL;
+  let others = null;
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    tried.add(model);
+    const controller = new AbortController();
+    let gotWord = false;
+    const timer = setTimeout(() => !gotWord && controller.abort(), FIRST_WORD_MS);
+    try {
+      const res = await postModel(s.apiKey, model, prompt, { stream: true, signal: controller.signal });
+      if (!res.ok) {
+        if (![404, 500, 503].includes(res.status)) await throwFor(res);
+        throw new Error("try another model");
       }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let nl;
+        while ((nl = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, nl).trim();
+          buffer = buffer.slice(nl + 1);
+          if (!line.startsWith("data:")) continue;
+          try {
+            const chunk = JSON.parse(line.slice(5));
+            const delta = (chunk.candidates?.[0]?.content?.parts || []).map((p) => (p.thought ? "" : p.text || "")).join("");
+            if (delta) {
+              gotWord = true;
+              post({ type: "delta", text: delta });
+            }
+          } catch {
+            // partial line: ignore
+          }
+        }
+      }
+      clearTimeout(timer);
+      if (model !== s.model) await chrome.storage.local.set({ model });
+      post({ type: "done" });
+      return;
+    } catch (e) {
+      clearTimeout(timer);
+      if (e instanceof FriendlyError) throw e;
+      if (gotWord) {
+        post({ type: "done" }); // connection dropped after the answer started: keep what we have
+        return;
+      }
+      others ??= await listModels(s.apiKey);
+      const next = others.find((m) => !tried.has(m));
+      if (!next) break;
+      post({ type: "retry" });
+      model = next;
     }
   }
-  post({ type: "done" });
+  throw new FriendlyError("Google is slow right now. Please try again in a moment.");
 }
 
 chrome.runtime.onConnect.addListener((port) => {
@@ -222,14 +266,19 @@ Reply with JSON only: {"said": "...", "text": "..."}`;
 }
 
 // The small recording window (the extension's own page, so website mic rules don't apply).
-let recording = null; // { tabId, windowId, to, toName, done }
+let recording = null; // { tabId (null = side panel), windowId, to, toName, done }
+
+function deliver(tabId, message) {
+  if (tabId) chrome.tabs.sendMessage(tabId, message).catch(() => {});
+  else chrome.runtime.sendMessage({ ...message, forPanel: true }).catch(() => {});
+}
 
 function finishRecording(message) {
   const r = recording;
   recording = null;
   if (!r) return;
   r.done = true;
-  if (message) chrome.tabs.sendMessage(r.tabId, message).catch(() => {});
+  if (message) deliver(r.tabId, message);
   if (r.windowId) chrome.windows.remove(r.windowId).catch(() => {});
 }
 
@@ -237,7 +286,7 @@ chrome.windows.onRemoved.addListener((windowId) => {
   if (recording && recording.windowId === windowId && !recording.done) {
     const tabId = recording.tabId;
     recording = null;
-    chrome.tabs.sendMessage(tabId, { type: "vt-record-cancel" }).catch(() => {});
+    deliver(tabId, { type: "vt-record-cancel" });
   }
 });
 
@@ -276,7 +325,7 @@ async function speakWithGemini(text) {
       contents: [{ role: "user", parts: [{ text: text.slice(0, 1500) }] }],
       generationConfig: {
         responseModalities: ["AUDIO"],
-        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } },
+        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: s.voice === "male" ? "Puck" : "Kore" } } },
       },
     }),
   });
@@ -293,8 +342,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg?.type === "vt-reply") return { ok: true, text: await writeReply(String(msg.text || ""), msg.to, msg.toName) };
     if (msg?.type === "vt-tts") return { ok: true, ...(await speakWithGemini(String(msg.text || ""))) };
     if (msg?.type === "vt-record-start") {
-      if (!_sender.tab?.id) return { ok: false, error: "Open a web page first." };
-      await startRecording(_sender.tab.id, msg.to, msg.toName);
+      await startRecording(_sender.tab?.id ?? null, msg.to, msg.toName);
       return { ok: true };
     }
     if (msg?.type === "vt-record-cancel") {
@@ -314,8 +362,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     }
     if (msg?.type === "vt-settings") {
       // Never send the API key to web pages: only what the page script needs.
-      const { myLang, replyLang, rate, showMic, apiKey } = await getSettings();
-      return { ok: true, settings: { myLang, replyLang, rate, showMic, hasKey: Boolean(apiKey) } };
+      const { myLang, replyLang, rate, showMic, voice, apiKey } = await getSettings();
+      return { ok: true, settings: { myLang, replyLang, rate, showMic, voice, hasKey: Boolean(apiKey) } };
     }
     return { ok: false, error: "Unknown request" };
   };

@@ -39,83 +39,9 @@
     return hit ? hit.speech : c || "en-US";
   }
 
-  // ---------- reading aloud ----------
-  function loadVoices() {
-    return new Promise((resolve) => {
-      if (!("speechSynthesis" in window)) return resolve([]);
-      const now = speechSynthesis.getVoices();
-      if (now.length) return resolve(now);
-      const done = () => resolve(speechSynthesis.getVoices());
-      speechSynthesis.addEventListener("voiceschanged", done, { once: true });
-      setTimeout(done, 1500);
-    });
-  }
-  if ("speechSynthesis" in window) speechSynthesis.getVoices();
-
-  // Gemini audio (raw 16-bit PCM) -> WAV. Cuts the noisy tail and fades out, so it ends cleanly.
-  function pcmToWav(base64, mime) {
-    const rate = Number((/rate=(\d+)/.exec(mime) || [])[1]) || 24000;
-    const bytes = Uint8Array.from(atob(base64), (ch) => ch.charCodeAt(0));
-    const samples = new Int16Array(bytes.buffer, 0, Math.floor(bytes.length / 2));
-    let last = samples.length - 1;
-    while (last > 0 && Math.abs(samples[last]) < 700) last--;
-    const end = Math.min(samples.length, last + Math.round(rate * 0.06));
-    const out = samples.slice(0, end);
-    const fade = Math.min(out.length, Math.round(rate * 0.05));
-    for (let i = 0; i < fade; i++) out[out.length - 1 - i] = Math.round(out[out.length - 1 - i] * (i / fade));
-    const pcm = new Uint8Array(out.buffer);
-    const buf = new ArrayBuffer(44 + pcm.length);
-    const v = new DataView(buf);
-    const w = (o, s) => [...s].forEach((ch, k) => v.setUint8(o + k, ch.charCodeAt(0)));
-    w(0, "RIFF"); v.setUint32(4, 36 + pcm.length, true); w(8, "WAVE"); w(12, "fmt ");
-    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
-    w(36, "data"); v.setUint32(40, pcm.length, true);
-    new Uint8Array(buf, 44).set(pcm);
-    return new Blob([buf], { type: "audio/wav" });
-  }
-
-  let player = null;
-  function stopSpeaking() {
-    if ("speechSynthesis" in window) speechSynthesis.cancel();
-    if (player) {
-      player.pause();
-      URL.revokeObjectURL(player.src);
-      player = null;
-    }
-  }
-
-  /** The computer's own voice if it has one for this language (Google voices first), else a Gemini voice. */
-  async function speak(text, lang, rate, button) {
-    if (!text) return;
-    stopSpeaking();
-    const voices = await loadVoices();
-    const prefix = lang.split("-")[0].toLowerCase();
-    const same = voices.filter((v) => v.lang.toLowerCase() === lang.toLowerCase() || v.lang.toLowerCase().startsWith(prefix));
-    if (same.length) {
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = lang;
-      u.rate = rate || 1;
-      u.voice = same.find((v) => /google/i.test(v.name)) || same[0];
-      speechSynthesis.speak(u);
-      return;
-    }
-    const label = button ? button.textContent : "";
-    if (button) {
-      button.disabled = true;
-      button.textContent = "…";
-    }
-    const res = await ask({ type: "vt-tts", text });
-    if (button) {
-      button.disabled = false;
-      button.textContent = label;
-      button.title = res.ok ? "" : res.error || "";
-    }
-    if (!res.ok) return;
-    player = new Audio(URL.createObjectURL(pcmToWav(res.audio, res.mime)));
-    player.playbackRate = rate || 1;
-    void player.play();
-  }
+  // ---------- reading aloud (shared code in audio.js: same chosen voice for every language) ----------
+  const speak = (text, lang, rate, button) => VT_AUDIO.speak(ask, text, lang, rate, button);
+  const stopSpeaking = () => VT_AUDIO.stop();
 
   // ---------- putting text into the page ----------
   const isEditable = (t) => {
@@ -441,6 +367,8 @@
         cardCleanup = reply.stopListening;
         body.append(reply.section);
         place(card, rect, 360);
+      } else if (m.type === "retry") {
+        if (!full) trText.replaceChildren(el("span", { class: "spin" }), "Google is slow, trying again…");
       } else if (m.type === "error") {
         trText.replaceChildren(el("span", { class: "error" }, m.error));
       }

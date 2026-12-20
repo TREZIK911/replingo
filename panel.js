@@ -1,0 +1,185 @@
+// Side panel: paste a message → translation (with voice) → speak or type a reply in their language.
+const $ = (id) => document.getElementById(id);
+const ask = (msg) =>
+  new Promise((resolve) => chrome.runtime.sendMessage(msg, (res) => resolve(res || { ok: false, error: "Please try again." })));
+
+let settings = { myLang: "en", replyLang: "en", rate: 1 };
+let me = vtLanguage("en");
+let result = { code: "", name: "", translation: "", meaning: "", speech: "" };
+let port = null;
+let replyText = "";
+
+function speechCodeFor(code) {
+  const c = String(code || "").toLowerCase();
+  const hit = VT_LANGUAGES.find((l) => l.id === c) || VT_LANGUAGES.find((l) => c.startsWith(l.id));
+  return hit ? hit.speech : c || "en-US";
+}
+
+function fillReplyLanguages(selected, extra) {
+  const sel = $("replyLang");
+  sel.replaceChildren();
+  if (extra && !VT_LANGUAGES.find((l) => l.id === extra.code)) sel.append(new Option(extra.name, extra.code));
+  for (const l of VT_LANGUAGES) sel.append(new Option(l.name, l.id));
+  sel.value = selected;
+}
+
+async function loadSettings() {
+  settings = await chrome.storage.sync.get({ myLang: "en", replyLang: "en", rate: 1, voice: "female" });
+  me = vtLanguage(settings.myLang);
+  fillReplyLanguages(result.code || settings.replyLang, result.code ? { code: result.code, name: result.name } : null);
+}
+
+function parse(full) {
+  const pick = (key, stops) => {
+    const i = full.indexOf(`${key}:`);
+    if (i < 0) return "";
+    let rest = full.slice(i + key.length + 1);
+    for (const s of stops) {
+      const j = rest.indexOf(`\n${s}:`);
+      if (j >= 0) rest = rest.slice(0, j);
+    }
+    return rest.trim();
+  };
+  const [code, name] = pick("LANG", ["TRANSLATION", "MEANING", "SPEECH"]).split("|").map((x) => (x || "").trim());
+  return {
+    code: (code || "").toLowerCase(),
+    name: name || code || "",
+    translation: pick("TRANSLATION", ["MEANING", "SPEECH"]),
+    meaning: pick("MEANING", ["SPEECH"]),
+    speech: pick("SPEECH", []),
+  };
+}
+
+function setStatus(text, kind = "") {
+  const s = $("status");
+  s.replaceChildren();
+  s.classList.toggle("error", kind === "error");
+  if (kind === "spin" || kind === "rec") {
+    const span = document.createElement("span");
+    span.className = kind === "spin" ? "spin" : "dot";
+    s.append(span);
+  }
+  s.append(text);
+}
+
+function translate() {
+  const text = $("message").value.trim();
+  if (!text) return;
+  try {
+    port?.disconnect();
+  } catch {}
+  VT_AUDIO.stop();
+  $("resultBox").hidden = false;
+  $("listen").disabled = true;
+  $("translation").replaceChildren(Object.assign(document.createElement("span"), { className: "spin" }), "Translating…");
+  $("meaning").textContent = "";
+  let full = "";
+  port = chrome.runtime.connect({ name: "vt-translate" });
+  port.onMessage.addListener((m) => {
+    if (m.type === "meta") {
+      $("trLabel").textContent = `Translation (${m.readerName})`;
+    } else if (m.type === "delta") {
+      full += m.text;
+      result = parse(full);
+      if (result.name) $("theirLabel").textContent = `Their message (${result.name})`;
+      if (result.translation) $("translation").textContent = result.translation;
+      $("meaning").textContent = result.meaning;
+    } else if (m.type === "retry") {
+      if (!full) $("translation").textContent = "Google is slow, trying again…";
+    } else if (m.type === "done") {
+      result = parse(full);
+      if (!result.translation) $("translation").textContent = full.trim() || "No translation.";
+      $("listen").disabled = false;
+      $("listenOrig").hidden = false;
+      if (result.code) fillReplyLanguages(result.code, { code: result.code, name: result.name || result.code });
+    } else if (m.type === "error") {
+      $("translation").replaceChildren(Object.assign(document.createElement("span"), { className: "error", textContent: m.error }));
+    }
+  });
+  port.postMessage({ text });
+}
+
+function showReply(text) {
+  replyText = text;
+  $("out").textContent = text;
+  $("out").hidden = false;
+  $("outRow").hidden = false;
+  $("copy").textContent = "Copy";
+  setStatus("");
+}
+
+async function makeReply() {
+  const said = $("reply").value.trim();
+  if (!said) return setStatus("Type or say your reply first.", "error");
+  $("makeReply").disabled = true;
+  setStatus("Writing your reply…", "spin");
+  const sel = $("replyLang");
+  const r = await ask({ type: "vt-reply", text: said, to: sel.value, toName: sel.selectedOptions[0]?.textContent || "" });
+  $("makeReply").disabled = false;
+  if (!r.ok) setStatus(r.error || "Something went wrong.", "error");
+  else showReply(r.text);
+}
+
+async function speakReply() {
+  const sel = $("replyLang");
+  $("speak").disabled = true;
+  $("makeReply").disabled = true;
+  setStatus("Speak in the small window that opened, then press Stop.", "rec");
+  const r = await ask({ type: "vt-record-start", to: sel.value, toName: sel.selectedOptions[0]?.textContent || "" });
+  if (!r.ok) {
+    $("speak").disabled = false;
+    $("makeReply").disabled = false;
+    setStatus(r.error || "Could not open the microphone window.", "error");
+  }
+}
+
+chrome.runtime.onMessage.addListener((msg) => {
+  if (!msg?.forPanel) return;
+  $("speak").disabled = false;
+  $("makeReply").disabled = false;
+  if (msg.type === "vt-recorded") {
+    $("reply").value = msg.said || "";
+    showReply(msg.text || "");
+  } else if (msg.type === "vt-record-cancel") {
+    setStatus(msg.error || "", msg.error ? "error" : "");
+  }
+});
+
+$("translate").addEventListener("click", translate);
+$("message").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.ctrlKey || !e.shiftKey)) {
+    e.preventDefault();
+    translate();
+  }
+});
+$("clear").addEventListener("click", () => {
+  $("message").value = "";
+  $("resultBox").hidden = true;
+  $("listenOrig").hidden = true;
+  $("theirLabel").textContent = "Their message";
+  $("message").focus();
+});
+$("listen").addEventListener("click", (e) =>
+  VT_AUDIO.speak(ask, result.speech || result.translation, me.speech, settings.rate, e.currentTarget),
+);
+$("listenOrig").addEventListener("click", (e) =>
+  VT_AUDIO.speak(ask, $("message").value.trim(), speechCodeFor(result.code), settings.rate, e.currentTarget),
+);
+$("makeReply").addEventListener("click", makeReply);
+$("speak").addEventListener("click", speakReply);
+$("copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(replyText);
+    $("copy").textContent = "Copied ✓";
+  } catch {
+    $("copy").textContent = "Copy failed";
+  }
+});
+$("listenReply").addEventListener("click", (e) =>
+  VT_AUDIO.speak(ask, replyText, speechCodeFor($("replyLang").value), settings.rate, e.currentTarget),
+);
+$("settings").addEventListener("click", () => chrome.runtime.openOptionsPage());
+chrome.storage.onChanged.addListener((_changes, area) => area === "sync" && void loadSettings());
+
+void loadSettings();
+$("message").focus();

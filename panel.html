@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Voice Translator</title>
+    <style>
+      * { box-sizing: border-box; font-family: "Segoe UI", system-ui, sans-serif; }
+      body { margin: 0; background: #0f0d24; color: #e8e6f5; font-size: 14px; line-height: 1.45; }
+      header { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px;
+        background: linear-gradient(90deg, #1e1b4b, #5b21b6); }
+      header h1 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+      header img { width: 22px; height: 22px; }
+      main { padding: 12px 14px; display: grid; gap: 12px; }
+      .box { background: #14112f; border: 1px solid rgba(255,255,255,.1); border-radius: 12px; padding: 10px; }
+      .bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+      .label { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: .4px; color: #a5a1d6; }
+      textarea { width: 100%; min-height: 70px; resize: vertical; border-radius: 8px; border: 1px solid rgba(255,255,255,.18);
+        background: #1b1840; color: #fff; padding: 8px; font-size: 13px; outline: none; }
+      textarea:focus { border-color: #8b5cf6; }
+      .tr { margin: 0; white-space: pre-wrap; word-wrap: break-word; font-size: 15px; font-weight: 600; color: #fff; min-height: 20px; }
+      .meaning { margin: 6px 0 0; color: #b9b4e3; font-size: 12.5px; font-style: italic; }
+      .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+      button { cursor: pointer; border: 0; border-radius: 8px; padding: 6px 12px; font-size: 12px; font-weight: 600;
+        background: rgba(255,255,255,.1); color: #fff; white-space: nowrap; }
+      button:hover { background: rgba(255,255,255,.2); }
+      button:disabled { opacity: .55; cursor: default; }
+      button.primary { background: #7c3aed; }
+      button.primary:hover { background: #6d28d9; }
+      button.icon { background: transparent; font-size: 16px; padding: 2px 6px; }
+      select { background: #1f1b45; color: #fff; border: 1px solid rgba(255,255,255,.2); border-radius: 6px; padding: 3px 6px; font-size: 12px; }
+      .out { margin-top: 8px; padding: 8px; border-radius: 8px; background: rgba(124,58,237,.18); border: 1px solid rgba(139,92,246,.4);
+        white-space: pre-wrap; word-wrap: break-word; color: #fff; }
+      .status { font-size: 12px; color: #a5a1d6; margin: 6px 0 0; }
+      .error { color: #fca5a5; }
+      .spin { display: inline-block; width: 13px; height: 13px; border: 2px solid rgba(255,255,255,.25); border-top-color: #fff;
+        border-radius: 50%; animation: s .8s linear infinite; vertical-align: -2px; margin-right: 6px; }
+      @keyframes s { to { transform: rotate(360deg); } }
+      .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #ef4444; margin-right: 6px; animation: p 1s ease-in-out infinite; }
+      @keyframes p { 50% { opacity: .3; } }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1><img src="icons/icon48.png" alt="" />Voice Translator</h1>
+      <button class="icon" id="settings" title="Settings">⚙</button>
+    </header>
+    <main>
+      <section class="box">
+        <div class="bar">
+          <p class="label" id="theirLabel">Their message</p>
+          <button id="listenOrig" title="Listen in their language" hidden>🔊</button>
+        </div>
+        <textarea id="message" placeholder="Paste their message here…"></textarea>
+        <div class="row"><button class="primary" id="translate">Translate</button><button id="clear">Clear</button></div>
+      </section>
+
+      <section class="box" id="resultBox" hidden>
+        <div class="bar">
+          <p class="label" id="trLabel">Translation</p>
+          <button class="primary" id="listen" disabled>🔊 Listen</button>
+        </div>
+        <p class="tr" id="translation"></p>
+        <p class="meaning" id="meaning"></p>
+      </section>
+
+      <section class="box" id="replyBox">
+        <div class="bar">
+          <p class="label">Your reply in</p>
+          <select id="replyLang" aria-label="Reply language"></select>
+        </div>
+        <textarea id="reply" placeholder="Type here, or press 🎤 and speak in any language…"></textarea>
+        <div class="row">
+          <button id="speak">🎤 Speak</button>
+          <button class="primary" id="makeReply">Translate reply</button>
+        </div>
+        <p class="status" id="status"></p>
+        <div class="out" id="out" hidden></div>
+        <div class="row" id="outRow" hidden>
+          <button class="primary" id="copy">Copy</button>
+          <button id="listenReply" title="Listen">🔊</button>
+        </div>
+      </section>
+    </main>
+    <script src="languages.js"></script>
+    <script src="audio.js"></script>
+    <script src="panel.js"></script>
+  </body>
+</html>
