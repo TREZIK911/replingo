@@ -61,6 +61,16 @@
         <span class="hint">Translations, meanings and your voice will use this language.</span>
       </label>
       <label>
+        I mostly use Replingo for
+        <select id="useMode">
+          <option value="general">General (any chat)</option>
+          <option value="selling">Online selling &amp; gaming</option>
+          <option value="freelance">Freelancing &amp; clients</option>
+          <option value="personal">Friends &amp; family</option>
+        </select>
+        <span class="hint">Changes how messages are understood and what kind of replies are suggested.</span>
+      </label>
+      <label>
         Default reply language
         <select id="replyLang"></select>
         <span class="hint">After you translate a message, replies use that message's language automatically.</span>
@@ -88,7 +98,7 @@
       <label>
         Quick replies (one per line)
         <textarea id="quickReplies" rows="5"></textarea>
-        <span class="hint">Your ready messages. In a translation card press ⚡ Quick replies: they are written in the buyer's language.</span>
+        <span class="hint">Your ready messages. In a translation card press ⚡ Quick replies: they are written in the other person's language.</span>
       </label>
       <label>
         Words never to translate (one per line or comma)
@@ -107,8 +117,15 @@
         <p style="margin:0 0 4px;font-size:12px;font-weight:600;color:#cbd5e1">⌨ Keyboard shortcuts (saved as soon as you change one)</p>
         <div id="hotkeys"></div>
       </div>
+      <label>
+        Backup AI: Groq key (free, optional)
+        <input type="password" id="groqKey" placeholder="gsk_…" autocomplete="off" />
+        <span class="hint">Used when Gemini's free limit is used up. Get one free at
+          <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a>. Kept only on this computer.</span>
+      </label>
       <button id="save">Save</button>
       <p id="saved" role="status"></p>
+      <p class="how"><a href="welcome.html" target="_blank">Open the setup guide again</a></p>
       <p class="how">
         <strong>How to use:</strong> select any text on a page → right-click → <em>Translate &amp; explain</em>.
         Or click the extension icon to open the side panel, paste a message and press <em>Translate</em>.

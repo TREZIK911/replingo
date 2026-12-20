@@ -9,7 +9,7 @@ const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 chrome.runtime.onInstalled.addListener((details) => {
   chrome.contextMenus.create({ id: "vt-translate", title: "Replingo: Translate & reply", contexts: ["selection"] });
   // First install: open the settings page so the user can choose a language and add their key.
-  if (details.reason === "install") chrome.runtime.openOptionsPage();
+  if (details.reason === "install") chrome.tabs.create({ url: chrome.runtime.getURL("welcome.html") });
 });
 
 // Clicking the extension icon opens the side panel (paste a message, translate, reply).
@@ -39,7 +39,7 @@ chrome.storage.onChanged.addListener((c, area) => area === "sync" && c.keepWords
 
 async function getSettings() {
   const sync = await chrome.storage.sync.get({ myLang: "en", replyLang: "en", rate: 1, showMic: true, showFab: true, voice: "female", tone: "friendly" });
-  const local = await chrome.storage.local.get({ apiKey: "", model: "" });
+  const local = await chrome.storage.local.get({ apiKey: "", model: "", groqKey: "" });
   return { ...sync, ...local };
 }
 
@@ -127,9 +127,59 @@ async function throwFor(res) {
 }
 
 /** Sends a prompt; if the saved model is retired or busy, tries other current models. Returns an OK Response. */
+// ---------- backup AI: Groq (free key, OpenAI-style API). Text only. ----------
+const GROQ = "https://api.groq.com/openai/v1";
+let groqModel = null;
+let lastVia = "gemini";
+async function groqAsk(key, prompt, json) {
+  if (!groqModel) {
+    const r = await fetch(`${GROQ}/models`, { headers: { Authorization: `Bearer ${key}` } });
+    const list = r.ok ? ((await r.json()).data || []).map((m) => m.id) : [];
+    groqModel =
+      list.find((m) => /llama-3\.3-70b-versatile/.test(m)) ||
+      list.find((m) => /70b|versatile/i.test(m) && !/whisper|guard|tts/i.test(m)) ||
+      list.find((m) => !/whisper|guard|tts/i.test(m)) ||
+      "llama-3.3-70b-versatile";
+  }
+  const res = await fetch(`${GROQ}/chat/completions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+    body: JSON.stringify({
+      model: groqModel,
+      temperature: 0.2,
+      messages: [{ role: "user", content: prompt }],
+      ...(json ? { response_format: { type: "json_object" } } : {}),
+    }),
+  });
+  if (res.status === 401) throw new FriendlyError("Your Groq key was not accepted. Check it in the settings.");
+  if (res.status === 429) throw new FriendlyError("Free limits of Gemini and Groq are both used up. Try again later.");
+  if (!res.ok) {
+    if (res.status === 404) groqModel = null;
+    throw new FriendlyError(`Backup AI could not answer (error ${res.status}).`);
+  }
+  const text = (await res.json()).choices?.[0]?.message?.content || "";
+  lastVia = "groq";
+  // Same shape as a Gemini answer, so the rest of the code does not care which AI answered.
+  return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }), { headers: { "Content-Type": "application/json" } });
+}
+
 async function request(prompt, opts) {
   const s = await getSettings();
-  if (!s.apiKey) throw new FriendlyError("Add your free Gemini API key in the extension settings (click the extension icon).");
+  const canBackup = s.groqKey && typeof prompt === "string";
+  if (!s.apiKey) {
+    if (canBackup) return groqAsk(s.groqKey, prompt, opts?.json);
+    throw new FriendlyError("Add your free Gemini API key in the extension settings (click the extension icon).");
+  }
+  try {
+    lastVia = "gemini";
+    return await requestGemini(s, prompt, opts);
+  } catch (e) {
+    if (canBackup && !(e instanceof FriendlyError && /api key/i.test(e.message))) return groqAsk(s.groqKey, prompt, opts?.json);
+    throw e;
+  }
+}
+
+async function requestGemini(s, prompt, opts) {
   let model = s.model || DEFAULT_MODEL;
   let res = await postModel(s.apiKey, model, prompt, opts);
   if (res.status === 404 || res.status === 500 || res.status === 503) {
@@ -155,8 +205,35 @@ function langLabel(lang) {
   return lang.name.replace(/\s*\(.*\)$/, "");
 }
 
-const CONTEXT = `Context: this is a chat between buyers and sellers on online marketplaces (game items, game accounts, game services and boosting, freelance work).
-Use the most likely meaning in this context. Keep game and trade words in English when people normally say them in English (for example: walls, gems, gold, account, order, price, offer, boosting, delivery, level, TH, rank).`;
+// What the user mostly uses Replingo for: changes the context the AI assumes and the kinds of suggested replies.
+const MODES = {
+  general: {
+    context: "Context: an everyday chat or message (it could be work, friends, family, shopping or anything else). Use the most natural meaning.",
+    kinds: '1) "answer": a helpful, clear answer. 2) "ask": a friendly follow-up question to understand better or move things forward. 3) "no": a polite no or a careful answer.',
+  },
+  selling: {
+    context:
+      "Context: a chat between a buyer and a seller online (marketplaces, game items, game accounts, game services, boosting). Keep game and trade words in English when people normally say them in English (for example: walls, gems, gold, account, order, price, offer, boosting, delivery, level, rank).",
+    kinds: '1) "answer": a helpful, positive answer. 2) "deal": move toward a deal (price, offer, delivery time or next step). 3) "no": a polite no, or a careful answer if the request is risky. Never promise payment or contact outside the marketplace.',
+  },
+  freelance: {
+    context: "Context: a chat between a freelancer and a client (projects, tasks, deadlines, revisions, payments). Keep work and tech terms in English when people normally say them in English.",
+    kinds: '1) "answer": a clear, professional answer. 2) "next": agree the next step (scope, price, deadline or what you need from them). 3) "no": a polite no or a careful answer.',
+  },
+  personal: {
+    context: "Context: a friendly personal chat (friends, family, people you know). Keep it warm and natural.",
+    kinds: '1) "warm": a warm, kind reply. 2) "fun": a light, friendly or funny reply. 3) "short": a short, simple reply.',
+  },
+};
+let CONTEXT = MODES.general.context;
+let MODE = "general";
+async function loadMode() {
+  const { useMode = "general" } = await chrome.storage.sync.get({ useMode: "general" });
+  MODE = MODES[useMode] ? useMode : "general";
+  CONTEXT = MODES[MODE].context;
+}
+void loadMode();
+chrome.storage.onChanged.addListener((c, area) => area === "sync" && c.useMode && void loadMode());
 
 // ---------- 1) translation, streamed word by word ----------
 async function streamTranslate(text, post) {
@@ -169,6 +246,7 @@ Reader's language: ${langLabel(me)}.
 
 Answer in exactly this format and nothing else:
 LANG: <short language code of the message> | <English name of the message's language>
+MOOD: <one emoji and 1-3 English words for the sender's mood or intent, for example: 🙂 friendly, ⏰ in a hurry, 😠 upset, 💰 bargaining, ❓ asking, 🙏 thankful>
 TRANSLATION: <the message translated naturally and correctly into the reader's language>
 MEANING: <one short, simple sentence in the reader's language: what the person wants>${
     needSpeech ? "\nSPEECH: <the same translation in Hindi (Devanagari) script, with simple everyday words that sound natural to an Urdu speaker>" : ""
@@ -178,7 +256,25 @@ Message:
 """${text.slice(0, 4000)}"""`;
 
   post({ type: "meta", readerName: me.name, readerSpeech: me.speech, rate: Number(s.rate) || 1 });
-  if (!s.apiKey) throw new FriendlyError("Add your free Gemini API key in the extension settings (click the extension icon).");
+  const viaGroq = async () => {
+    const r = await groqAsk(s.groqKey, prompt, false);
+    const t = (await r.json()).candidates[0].content.parts[0].text;
+    post({ type: "delta", text: t });
+    post({ type: "done" });
+  };
+  if (!s.apiKey) {
+    if (s.groqKey) return viaGroq();
+    throw new FriendlyError("Add your free Gemini API key in the extension settings (click the extension icon).");
+  }
+  try {
+    return await streamGemini(s, prompt, post);
+  } catch (e) {
+    if (s.groqKey) return viaGroq();
+    throw e;
+  }
+}
+
+async function streamGemini(s, prompt, post) {
 
   // The free Gemini server is sometimes slow. If no word arrives within a few seconds,
   // stop waiting and ask another current model instead.
@@ -258,7 +354,7 @@ chrome.runtime.onConnect.addListener((port) => {
 // ---------- 2) reply: what you said (any language) -> their language ----------
 const TONES = {
   friendly: "natural, friendly and polite, like a real person chatting",
-  professional: "professional and polite, like an experienced seller writing to a customer: clear, confident, correct grammar, no slang",
+  professional: "professional and polite: clear, confident, correct grammar, no slang",
   short: "very short and polite: one short sentence if possible",
 };
 async function toneText(tone) {
@@ -292,6 +388,25 @@ Reply with JSON only: {"text": "the message", "back": "what it says, in the user
   }
 }
 
+// ---------- 2f) fix my writing: same language, cleaner ----------
+async function fixWriting(text) {
+  const prompt = `Fix this message the user wrote. Keep the SAME language and script they used (Roman Urdu stays Roman Urdu, English stays English).
+Fix spelling, grammar and punctuation, make it clear and natural, keep the exact meaning and tone. Do not add anything new.
+${KEEP}
+Message:
+"""${text.slice(0, 4000)}"""
+
+Reply with JSON only: {"text": "the fixed message"}`;
+  const res = await request(prompt, { json: true });
+  const data = await res.json();
+  const raw = (data.candidates?.[0]?.content?.parts || []).map((p) => (p.thought ? "" : p.text || "")).join("");
+  try {
+    return String(JSON.parse(raw).text || "");
+  } catch {
+    throw new FriendlyError("Could not fix it. Please try again.");
+  }
+}
+
 // ---------- 2c) three ready replies for a message ----------
 async function suggestReplies(text, fromCode, fromName, context = []) {
   const s = await getSettings();
@@ -299,23 +414,22 @@ async function suggestReplies(text, fromCode, fromName, context = []) {
   const known = VT_LANGUAGES.find((l) => l.id === fromCode);
   const theirs = known ? langLabel(known) : fromName || fromCode || "the same language as the message";
   const style = await toneText();
-  const prompt = `The user is a seller on an online marketplace. Suggest 3 replies to the buyer's message.
+  await loadMode();
+  const prompt = `Suggest 3 replies the user can send to the other person's message.
 ${CONTEXT}${KEEP}
-Make each reply ${style}. Never promise anything risky (no payment or contact outside the marketplace).
-1) "answer": a helpful, positive answer.
-2) "deal": move toward a deal (price, offer, delivery time or next step).
-3) "no": a polite no or a careful answer if the request is risky.
-For each give "theirs" (the reply written in ${theirs}) and "mine" (the same reply in ${langLabel(me)}, so the seller understands it).
+Make each reply ${style}. Never suggest anything risky (sending money, codes or passwords to strangers).
+${MODES[MODE].kinds}
+For each give "kind", "label" (2-3 English words describing it), "theirs" (the reply written in ${theirs}) and "mine" (the same reply in ${langLabel(me)}, so the user understands it).
 
-${context.length ? `Earlier messages in this chat (oldest first, for context only):\n${context.map((c) => `- ${c.slice(0, 400)}`).join("\n")}\n\n` : ""}Buyer's latest message (reply to this one):
+${context.length ? `Earlier messages in this chat (oldest first, for context only):\n${context.map((c) => `- ${c.slice(0, 400)}`).join("\n")}\n\n` : ""}Their latest message (reply to this one):
 """${text.slice(0, 3000)}"""
 
-Reply with JSON only: {"replies": [{"kind": "answer", "theirs": "...", "mine": "..."}, {"kind": "deal", ...}, {"kind": "no", ...}]}`;
+Reply with JSON only: {"replies": [{"kind": "...", "label": "...", "theirs": "...", "mine": "..."}, ...3 items]}`;
   const res = await request(prompt, { json: true });
   const data = await res.json();
   const raw = (data.candidates?.[0]?.content?.parts || []).map((p) => (p.thought ? "" : p.text || "")).join("");
   try {
-    return (JSON.parse(raw).replies || []).slice(0, 3).map((r) => ({ kind: String(r.kind || ""), theirs: String(r.theirs || ""), mine: String(r.mine || "") }));
+    return (JSON.parse(raw).replies || []).slice(0, 3).map((r) => ({ kind: String(r.kind || ""), label: String(r.label || ""), theirs: String(r.theirs || ""), mine: String(r.mine || "") }));
   } catch {
     throw new FriendlyError("Could not make suggestions. Please try again.");
   }
@@ -467,6 +581,12 @@ async function speakWithGemini(text) {
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   const run = async () => {
     if (msg?.type === "vt-reply") return { ok: true, ...(await writeReply(String(msg.text || ""), msg.to, msg.toName, msg.tone)) };
+    if (msg?.type === "vt-fix") return { ok: true, text: await fixWriting(String(msg.text || "")) };
+    if (msg?.type === "vt-test") {
+      const r = await request("Reply with exactly: OK");
+      await r.json();
+      return { ok: true, via: lastVia };
+    }
     if (msg?.type === "vt-ocr") return { ok: true, text: await readImage(String(msg.data || ""), msg.mime) };
     if (msg?.type === "vt-open-top" && _sender.tab?.id) {
       await chrome.tabs.sendMessage(_sender.tab.id, { type: "vt-show-translation", text: String(msg.text || ""), sourceFrame: _sender.frameId || 0 }, { frameId: 0 });

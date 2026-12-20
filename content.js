@@ -59,7 +59,7 @@
       found.push("asks for a password or code");
     return found;
   }
-  const warnText = (found) => `⚠ Careful: this message ${found.join(", ")}. Marketplaces only protect you inside their own chat and payment.`;
+  const warnText = (found) => `⚠ Careful: this message ${found.join(", ")}. Never send money, codes or passwords to someone you don't fully trust.`;
 
   // ---------- reading aloud (shared code in audio.js: same chosen voice for every language) ----------
   const speak = (text, lang, rate, button) => VT_AUDIO.speak(ask, text, lang, rate, button);
@@ -192,6 +192,8 @@
       .toast { position: fixed; max-width: 320px; padding: 8px 12px; border-radius: 10px; background: #111827; color: #e5e7eb;
         border: 1px solid color-mix(in srgb, var(--a) 55%, transparent); box-shadow: 0 8px 24px rgba(0,0,0,.4); font-size: 12.5px;
         animation: vtFade .2s ease both; }
+      .mood { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; margin-left: 8px;
+        background: color-mix(in srgb, var(--a) 18%, transparent); color: #e5e7eb; animation: vtFade .25s ease both; }
       .fab img { width: 48px; height: 48px; display: block; border-radius: 50%; pointer-events: none; }
     `,
     ),
@@ -283,6 +285,19 @@
 
     const micBtn = el("button", { title: "Speak in any language" }, "🎤 Speak");
     const goBtn = el("button", { class: "primary" }, "Translate reply");
+    const fixBtn = el("button", { title: "Fix spelling and grammar, same language" }, "✍️ Fix my writing");
+    fixBtn.addEventListener("click", async () => {
+      const said = input.value.trim();
+      if (!said) return showError("Type something first.");
+      fixBtn.disabled = true;
+      status.classList.remove("error");
+      status.replaceChildren(el("span", { class: "spin" }), "Fixing…");
+      const r = await ask({ type: "vt-fix", text: said });
+      fixBtn.disabled = false;
+      if (!r.ok) return showError(r.error);
+      input.value = r.text;
+      status.textContent = "✓ Fixed. Now press Translate reply, or copy it as it is.";
+    });
 
     const backLine = el("p", { class: "meaning" });
     function showResult(text, back) {
@@ -376,7 +391,7 @@
       { class: "sec" },
       el("div", { class: "bar" }, el("p", { class: "label" }, "Your reply in"), el("div", { class: "row", style: "margin:0" }, toneSelect, toSelect)),
       input,
-      el("div", { class: "row" }, micBtn, goBtn),
+      el("div", { class: "row" }, micBtn, fixBtn, goBtn),
       status,
       out,
       backLine,
@@ -386,11 +401,11 @@
   }
 
   const DEFAULT_QUICK = [
-    "Thanks for your order! I am starting now.",
-    "Your order is done. Please check and confirm the order.",
-    "Please give me 10 minutes.",
-    "Please keep all payment and chat inside this website, it keeps both of us safe.",
-    "Thank you! Please leave a review if you are happy.",
+    "Thank you so much!",
+    "Please give me a few minutes.",
+    "Sure, no problem.",
+    "Can you send me more details please?",
+    "Sorry, I can't do that.",
   ];
 
   async function saveHistory(original, r) {
@@ -443,7 +458,7 @@
       return got[key]
         .filter((m) => Date.now() - m.t < 6 * 3600e3 && m.text !== exclude)
         .slice(-8)
-        .map((m) => `${m.who === "me" ? "Seller" : "Buyer"}: ${m.text}`);
+        .map((m) => `${m.who === "me" ? "Me" : "Them"}: ${m.text}`);
     } catch {
       return [];
     }
@@ -472,7 +487,7 @@
   function buildSuggestions(text, result, meta, target) {
     const list = el("div");
     const status = el("p", { class: "status" });
-    const kinds = { answer: "Answer", deal: "Make a deal", no: "Polite no" };
+    const kinds = { answer: "Answer", deal: "Make a deal", no: "Polite no", ask: "Ask more", next: "Next step", warm: "Warm", fun: "Friendly", short: "Short" };
     const btn = el("button", {}, "💡 Suggest 3 replies");
     btn.addEventListener("click", async () => {
       btn.disabled = true;
@@ -491,7 +506,7 @@
           el(
             "div",
             { class: "sugg" },
-            el("p", { class: "label" }, kinds[s.kind] || s.kind),
+            el("p", { class: "label" }, s.label || kinds[s.kind] || s.kind),
             el("p", { class: "theirs" }, s.theirs),
             el("p", { class: "meaning" }, `Means: ${s.mine}`),
             el(
@@ -595,11 +610,12 @@
       }
       return rest.trim();
     };
-    const lang = pick("LANG", ["TRANSLATION", "MEANING", "SPEECH"]);
+    const lang = pick("LANG", ["MOOD", "TRANSLATION", "MEANING", "SPEECH"]);
     const [code, name] = lang.split("|").map((x) => (x || "").trim());
     return {
       code: (code || "").toLowerCase(),
       name: name || code || "",
+      mood: pick("MOOD", ["TRANSLATION", "MEANING", "SPEECH"]),
       translation: pick("TRANSLATION", ["MEANING", "SPEECH"]),
       meaning: pick("MEANING", ["SPEECH"]),
       speech: pick("SPEECH", []),
@@ -626,6 +642,8 @@
 
     const title = el("span", {}, "Replingo");
     const origLabel = el("p", { class: "label" }, "Their message");
+    const moodChip = el("span", { class: "mood" });
+    moodChip.hidden = true;
     const origBtn = el("button", { title: "Listen in their language", onclick: (e) => void speak(text, speechCodeFor(result.code), meta.rate, e.currentTarget) }, "🔊");
     const trLabel = el("p", { class: "label" }, "Translation");
     const trText = el("p", { class: "tr" }, el("span", { class: "spin" }), "Translating…");
@@ -643,7 +661,7 @@
       el(
         "div",
         { class: "sec" },
-        el("div", { class: "bar" }, origLabel, origBtn),
+        el("div", { class: "bar" }, el("div", { class: "row", style: "margin:0;align-items:center" }, origLabel, moodChip), origBtn),
         el("p", { class: "orig" }, text),
         scamCheck(text).length ? el("p", { class: "warn" }, warnText(scamCheck(text))) : null,
       ),
@@ -683,6 +701,10 @@
         if (result.name) {
           origLabel.textContent = `Their message (${result.name})`;
           title.textContent = `${result.name} → ${meta.readerName}`;
+        }
+        if (result.mood && result.mood.length < 40) {
+          moodChip.textContent = result.mood;
+          moodChip.hidden = false;
         }
         if (result.translation) trText.textContent = result.translation;
         meaning.textContent = result.meaning;
@@ -1077,6 +1099,20 @@
       e.preventDefault();
       e.stopPropagation();
       if (action === "translate") onShortcut();
+      else if (action === "fix") {
+        const box = path[0];
+        if (!isEditable(box)) return;
+        const said = (box.value ?? box.innerText ?? "").trim();
+        if (!said) return;
+        showToast(box, [el("span", { class: "spin" }), "Fixing your writing…"]);
+        const r = await ask({ type: "vt-fix", text: said });
+        if (!r.ok) return showToast(box, [el("span", { class: "error" }, r.error)], 5000);
+        box.focus();
+        if (box instanceof HTMLInputElement || box instanceof HTMLTextAreaElement) box.select();
+        else document.execCommand("selectAll");
+        insertText(box, r.text);
+        showToast(box, ["✓ Fixed"], 2500);
+      }
       else if (action === "paste") {
         if (window.top === window) openPasteBox();
         else void ask({ type: "vt-open-paste" });

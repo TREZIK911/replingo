@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Welcome to Replingo</title>
+    <style>
+      :root { --a:#3b82f6; --a2:#60a5fa; --al:#93c5fd; --h1:#1d4ed8; --h2:#0ea5e9; --on:#ffffff; }
+      * { box-sizing: border-box; font-family: "Segoe UI", system-ui, sans-serif; }
+      body { margin: 0; background: #0b1120; color: #e5e7eb; min-height: 100vh; position: relative; isolation: isolate; }
+      body::before { content: ""; position: fixed; width: 520px; height: 520px; left: 0; top: 0; z-index: -1; pointer-events: none;
+        background: radial-gradient(circle, color-mix(in srgb, var(--a) 16%, transparent), transparent 70%); animation: glow 18s ease-in-out infinite; }
+      @keyframes glow { 50% { transform: translate(60vw, 40vh); } }
+      @keyframes shift { 0%,100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+      @keyframes up { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+      header { padding: 28px 24px; background: linear-gradient(120deg, var(--h1), var(--h2), var(--h1)); background-size: 220% 220%; animation: shift 9s ease infinite; }
+      header .in { max-width: 720px; margin: 0 auto; display: flex; gap: 16px; align-items: center; }
+      header img { width: 56px; height: 56px; border-radius: 14px; }
+      h1 { margin: 0; font-size: 26px; } header p { margin: 4px 0 0; color: #e2e8f0; }
+      main { max-width: 720px; margin: 0 auto; padding: 22px 24px 60px; display: grid; gap: 16px; }
+      .step { background: #111827; border: 1px solid rgba(255,255,255,.08); border-radius: 16px; padding: 18px; animation: up .35s ease both; }
+      .step:nth-child(2) { animation-delay: .06s; } .step:nth-child(3) { animation-delay: .12s; } .step:nth-child(4) { animation-delay: .18s; }
+      .num { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--a); color: var(--on); font-weight: 800; margin-right: 8px; }
+      h2 { margin: 0 0 10px; font-size: 17px; display: flex; align-items: center; }
+      p, li { color: #cbd5e1; line-height: 1.55; font-size: 14px; } ol { margin: 6px 0 0; padding-left: 20px; }
+      a { color: var(--al); }
+      select, input { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.18); background: #1f2937; color: #fff; font-size: 14px; outline: none; }
+      select:focus, input:focus { border-color: var(--a); box-shadow: 0 0 0 3px color-mix(in srgb, var(--a) 22%, transparent); }
+      .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; } label { display: grid; gap: 6px; font-size: 12.5px; font-weight: 600; color: #94a3b8; }
+      button { margin-top: 12px; padding: 11px 18px; border: 0; border-radius: 10px; background: var(--a); color: var(--on); font-weight: 700; font-size: 14px; cursor: pointer; transition: transform .15s, box-shadow .2s; }
+      button:hover { transform: translateY(-1px); box-shadow: 0 8px 20px color-mix(in srgb, var(--a) 40%, transparent); }
+      #result { margin: 10px 0 0; font-weight: 600; min-height: 20px; } .ok { color: #86efac; } .bad { color: #fca5a5; }
+      .tips { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .tip { background: #0f172a; border-radius: 12px; padding: 12px; font-size: 13px; color: #cbd5e1; }
+      .tip b { color: #fff; display: block; margin-bottom: 2px; }
+      kbd { background: #1f2937; border: 1px solid rgba(255,255,255,.2); border-radius: 5px; padding: 1px 6px; font-size: 12px; }
+      @media (max-width: 600px) { .grid, .tips { grid-template-columns: 1fr; } }
+      @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
+    </style>
+  </head>
+  <body>
+    <header><div class="in"><img src="icons/icon128.png" alt="" /><div><h1>Welcome to Replingo</h1><p>Understand any language. Reply in theirs, by typing or speaking.</p></div></div></header>
+    <main>
+      <section class="step">
+        <h2><span class="num">1</span>Your language</h2>
+        <div class="grid">
+          <label>I read and write in<select id="myLang"></select></label>
+          <label>I mostly use it for
+            <select id="useMode">
+              <option value="general">General (any chat)</option>
+              <option value="selling">Online selling &amp; gaming</option>
+              <option value="freelance">Freelancing &amp; clients</option>
+              <option value="personal">Friends &amp; family</option>
+            </select>
+          </label>
+        </div>
+      </section>
+      <section class="step">
+        <h2><span class="num">2</span>Get your free Google AI key (1 minute)</h2>
+        <ol>
+          <li>Open <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener">aistudio.google.com/app/apikey</a> and sign in with Google.</li>
+          <li>Click <b>Create API key</b>, then <b>Copy</b>.</li>
+          <li>Paste it below. It stays only on this computer and is sent only to Google.</li>
+        </ol>
+        <label style="margin-top:10px">Gemini API key<input type="password" id="apiKey" placeholder="Paste your key here" autocomplete="off" /></label>
+      </section>
+      <section class="step">
+        <h2><span class="num">3</span>Save and test</h2>
+        <button id="save">Save &amp; test</button>
+        <p id="result" role="status"></p>
+      </section>
+      <section class="step">
+        <h2><span class="num">✓</span>How to use</h2>
+        <div class="tips">
+          <div class="tip"><b>Right-click</b>Select a message → right-click → <i>Replingo: Translate &amp; reply</i>.</div>
+          <div class="tip"><b>Round button</b>Click the round button on any page, paste a message or a screenshot.</div>
+          <div class="tip"><b><kbd>Alt+T</kbd></b>Select text and press it: instant translation.</div>
+          <div class="tip"><b><kbd>Ctrl+Enter</kbd></b>In a chat box, write in your language, press it: it becomes their language.</div>
+          <div class="tip"><b>🎤 Speak</b>Click a chat box, press the mic, speak in any language.</div>
+          <div class="tip"><b>⌨ Shortcuts</b>Click the extension icon → ⌨ to choose your own keys.</div>
+        </div>
+      </section>
+    </main>
+    <script src="languages.js"></script>
+    <script src="themes.js"></script>
+    <script src="theme-apply.js"></script>
+    <script src="welcome.js"></script>
+  </body>
+</html>

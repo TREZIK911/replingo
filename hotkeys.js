@@ -2,6 +2,7 @@
 var VT_HOTKEY_ACTIONS = [
   { id: "translate", label: "Translate selected text (nothing selected: open the paste box)", def: "Alt+T" },
   { id: "replyBox", label: "In a chat box: turn your text into their language", def: "Ctrl+Enter" },
+  { id: "fix", label: "In a chat box: fix spelling and grammar (same language)", def: "Alt+G" },
   { id: "mic", label: "In a chat box: speak your reply (🎤)", def: "Alt+M" },
   { id: "paste", label: "Open the paste box", def: "Alt+P" },
   { id: "auto", label: "Auto-translate on this site: on / off", def: "Alt+A" },

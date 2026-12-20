@@ -40,10 +40,11 @@ function parse(full) {
     }
     return rest.trim();
   };
-  const [code, name] = pick("LANG", ["TRANSLATION", "MEANING", "SPEECH"]).split("|").map((x) => (x || "").trim());
+  const [code, name] = pick("LANG", ["MOOD", "TRANSLATION", "MEANING", "SPEECH"]).split("|").map((x) => (x || "").trim());
   return {
     code: (code || "").toLowerCase(),
     name: name || code || "",
+    mood: pick("MOOD", ["TRANSLATION", "MEANING", "SPEECH"]),
     translation: pick("TRANSLATION", ["MEANING", "SPEECH"]),
     meaning: pick("MEANING", ["SPEECH"]),
     speech: pick("SPEECH", []),
@@ -81,7 +82,7 @@ function translate() {
     } else if (m.type === "delta") {
       full += m.text;
       result = parse(full);
-      if (result.name) $("theirLabel").textContent = `Their message (${result.name})`;
+      if (result.name) $("theirLabel").textContent = `Their message (${result.name})${result.mood && result.mood.length < 40 ? `  ·  ${result.mood}` : ""}`;
       if (result.translation) $("translation").textContent = result.translation;
       $("meaning").textContent = result.meaning;
     } else if (m.type === "retry") {
