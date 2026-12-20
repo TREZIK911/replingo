@@ -8,6 +8,9 @@ const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 
 chrome.runtime.onInstalled.addListener((details) => {
   chrome.contextMenus.create({ id: "vt-translate", title: "Replingo: Translate & reply", contexts: ["selection"] });
+  chrome.contextMenus.create({ id: "vt-explain", title: "Replingo: Summarize / explain simply", contexts: ["selection"] });
+  chrome.contextMenus.create({ id: "vt-audio", title: "Replingo: Transcribe & translate this audio", contexts: ["audio", "video"] });
+  chrome.contextMenus.create({ id: "vt-page", title: "Replingo: Summarize this page", contexts: ["page"] });
   // First install: open the settings page so the user can choose a language and add their key.
   if (details.reason === "install") chrome.tabs.create({ url: chrome.runtime.getURL("welcome.html") });
 });
@@ -16,7 +19,21 @@ chrome.runtime.onInstalled.addListener((details) => {
 chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId !== "vt-translate" || !tab?.id || !info.selectionText) return;
+  if (!tab?.id) return;
+  if (info.menuItemId === "vt-explain" && info.selectionText) {
+    chrome.tabs.sendMessage(tab.id, { type: "vt-show-explain", text: info.selectionText }, { frameId: 0 }).catch(() => {});
+    return;
+  }
+  if (info.menuItemId === "vt-page") {
+    chrome.tabs.sendMessage(tab.id, { type: "vt-summarize-page" }, { frameId: 0 }).catch(() => {});
+    return;
+  }
+  if (info.menuItemId === "vt-audio" && info.srcUrl) {
+    // the page frame fetches the audio (it may be a private blob: address only that page can read)
+    chrome.tabs.sendMessage(tab.id, { type: "vt-grab-audio", src: info.srcUrl }, { frameId: info.frameId || 0 }).catch(() => {});
+    return;
+  }
+  if (info.menuItemId !== "vt-translate" || !info.selectionText) return;
   // only the frame where the text was selected (chats are often inside an iframe)
   chrome.tabs.sendMessage(tab.id, { type: "vt-show-translation", text: info.selectionText, sourceFrame: info.frameId || 0 }, { frameId: 0 }).catch(() => {});
 });
@@ -389,9 +406,17 @@ Reply with JSON only: {"text": "the message", "back": "what it says, in the user
 }
 
 // ---------- 2f) fix my writing: same language, cleaner ----------
-async function fixWriting(text) {
-  const prompt = `Fix this message the user wrote. Keep the SAME language and script they used (Roman Urdu stays Roman Urdu, English stays English).
-Fix spelling, grammar and punctuation, make it clear and natural, keep the exact meaning and tone. Do not add anything new.
+const REWRITE = {
+  fix: "Fix spelling, grammar and punctuation, make it clear and natural, keep the exact meaning and tone. Do not add anything new.",
+  shorter: "Make it shorter and simpler, keep the main meaning.",
+  longer: "Make it a bit longer and more complete, keep the meaning, do not invent facts.",
+  polite: "Make it more polite and kind, keep the meaning.",
+  formal: "Make it more formal and professional, keep the meaning.",
+  emoji: "Keep the text, add a few fitting emojis.",
+};
+async function fixWriting(text, style = "fix") {
+  const prompt = `Rewrite this message the user wrote. Keep the SAME language and script they used (Roman Urdu stays Roman Urdu, English stays English).
+${REWRITE[style] || REWRITE.fix}
 ${KEEP}
 Message:
 """${text.slice(0, 4000)}"""
@@ -405,6 +430,59 @@ Reply with JSON only: {"text": "the fixed message"}`;
   } catch {
     throw new FriendlyError("Could not fix it. Please try again.");
   }
+}
+
+// ---------- 2g) summarize or explain simply, in the user's language ----------
+async function explainText(text, kind = "auto") {
+  const me = vtLanguage((await getSettings()).myLang);
+  const task =
+    kind === "page"
+      ? "Summarize this web page in 3-6 short bullet points, then one line: what it is about."
+      : "If the text is long, summarize it in 2-5 short bullet points. If it is short or hard, explain it simply, like to a friend.";
+  const prompt = `${task}
+Write in ${langLabel(me)}. Plain text only, use "• " for bullets, no markdown.
+${KEEP}
+Text:
+"""${text.slice(0, 12000)}"""`;
+  const res = await request(prompt);
+  const data = await res.json();
+  return (data.candidates?.[0]?.content?.parts || []).map((p) => (p.thought ? "" : p.text || "")).join("").trim();
+}
+
+// ---------- 2h) speech -> text only (dictation) ----------
+async function transcribe(audio, mime) {
+  const prompt = `Write exactly what is said in this recording, in the language spoken (Urdu or Hindi in simple Roman letters).
+Add normal punctuation. No explanations. If nothing is said, reply with an empty line.`;
+  const res = await request([{ inlineData: { mimeType: mime || "audio/webm", data: audio } }, { text: prompt }]);
+  const data = await res.json();
+  return (data.candidates?.[0]?.content?.parts || []).map((p) => (p.thought ? "" : p.text || "")).join("").trim();
+}
+
+// ---------- 2i) a voice note / audio clip -> what was said ----------
+async function audioToText(data, mime) {
+  if (!data) throw new FriendlyError("Could not read this audio.");
+  if (data.length > 26e6) throw new FriendlyError("This audio is too long (max about 15 minutes).");
+  const text = await transcribe(data, mime);
+  if (!text) throw new FriendlyError("No speech found in this audio.");
+  return { text };
+}
+
+// ---------- 2j) exchange rates for every currency (free, no key), cached 12 hours ----------
+async function getRates(base) {
+  base = base.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3) || "USD";
+  const key = `rates:${base}`;
+  const got = await chrome.storage.local.get({ [key]: null });
+  const c = got[key];
+  if (c && Date.now() - c.t < 12 * 3600e3) return { rates: c.rates, updated: c.updated };
+  const res = await fetch(`https://open.er-api.com/v6/latest/${base}`);
+  if (!res.ok) {
+    if (c) return { rates: c.rates, updated: c.updated };
+    throw new FriendlyError("Could not load exchange rates right now.");
+  }
+  const j = await res.json();
+  if (j.result !== "success") throw new FriendlyError("Unknown currency.");
+  await chrome.storage.local.set({ [key]: { t: Date.now(), rates: j.rates, updated: j.time_last_update_utc } });
+  return { rates: j.rates, updated: j.time_last_update_utc };
 }
 
 // ---------- 2c) three ready replies for a message ----------
@@ -520,7 +598,7 @@ chrome.windows.onRemoved.addListener((windowId) => {
   }
 });
 
-async function startRecording(tabId, to, toName, tone) {
+async function startRecording(tabId, to, toName, tone, dictate = false) {
   if (recording) finishRecording({ type: "vt-record-cancel" });
   const win = await chrome.windows.create({
     url: chrome.runtime.getURL("record.html"),
@@ -529,7 +607,7 @@ async function startRecording(tabId, to, toName, tone) {
     height: 320,
     focused: true,
   });
-  recording = { tabId, windowId: win.id, to, toName, tone, done: false };
+  recording = { tabId, windowId: win.id, to, toName, tone, dictate, done: false };
 }
 
 // ---------- 3) read aloud when the computer has no voice for a language ----------
@@ -581,7 +659,10 @@ async function speakWithGemini(text) {
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   const run = async () => {
     if (msg?.type === "vt-reply") return { ok: true, ...(await writeReply(String(msg.text || ""), msg.to, msg.toName, msg.tone)) };
-    if (msg?.type === "vt-fix") return { ok: true, text: await fixWriting(String(msg.text || "")) };
+    if (msg?.type === "vt-fix") return { ok: true, text: await fixWriting(String(msg.text || ""), msg.style) };
+    if (msg?.type === "vt-explain") return { ok: true, text: await explainText(String(msg.text || ""), msg.kind) };
+    if (msg?.type === "vt-audio-translate") return { ok: true, ...(await audioToText(String(msg.data || ""), msg.mime)) };
+    if (msg?.type === "vt-rates") return { ok: true, ...(await getRates(String(msg.base || "USD"))) };
     if (msg?.type === "vt-test") {
       const r = await request("Reply with exactly: OK");
       await r.json();
@@ -605,7 +686,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg?.type === "vt-batch") return { ok: true, items: await batchTranslate((msg.texts || []).map(String).slice(0, 12)) };
     if (msg?.type === "vt-tts") return { ok: true, ...(await speakWithGemini(String(msg.text || ""))) };
     if (msg?.type === "vt-record-start") {
-      await startRecording(_sender.tab?.id ?? null, msg.to, msg.toName, msg.tone);
+      await startRecording(_sender.tab?.id ?? null, msg.to, msg.toName, msg.tone, Boolean(msg.dictate));
       return { ok: true };
     }
     if (msg?.type === "vt-record-cancel") {
@@ -616,8 +697,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const r = recording;
       if (!r) return { ok: false };
       try {
-        const out = await replyFromAudio(String(msg.audio || ""), msg.mime, r.to, r.toName, r.tone);
-        finishRecording({ type: "vt-recorded", said: out.said, text: out.text, back: out.back });
+        if (r.dictate) {
+          const said = await transcribe(String(msg.audio || ""), msg.mime);
+          finishRecording({ type: "vt-recorded", dictate: true, said, text: said });
+        } else {
+          const out = await replyFromAudio(String(msg.audio || ""), msg.mime, r.to, r.toName, r.tone);
+          finishRecording({ type: "vt-recorded", said: out.said, text: out.text, back: out.back });
+        }
       } catch (e) {
         finishRecording({ type: "vt-record-cancel", error: e instanceof FriendlyError ? e.message : "Something went wrong." });
       }

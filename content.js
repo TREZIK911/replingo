@@ -194,6 +194,11 @@
         animation: vtFade .2s ease both; }
       .mood { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; margin-left: 8px;
         background: color-mix(in srgb, var(--a) 18%, transparent); color: #e5e7eb; animation: vtFade .25s ease both; }
+      .mt { margin: 6px 0 0; padding: 7px 9px; border-radius: 8px; background: color-mix(in srgb, var(--a) 12%, transparent);
+        font-size: 12.5px; display: grid; gap: 2px; animation: vtFade .25s ease both; }
+      .mt .attr { font-size: 10.5px; color: #94a3b8; text-decoration: none; }
+      .dot-btn { position: fixed; width: 18px; height: 18px; padding: 0; border-radius: 50%; font-size: 10px; font-weight: 800;
+        background: var(--a); color: var(--on); box-shadow: 0 2px 8px rgba(0,0,0,.35); animation: vtFade .15s ease both; }
       .fab img { width: 48px; height: 48px; display: block; border-radius: 50%; pointer-events: none; }
     `,
     ),
@@ -286,6 +291,29 @@
     const micBtn = el("button", { title: "Speak in any language" }, "🎤 Speak");
     const goBtn = el("button", { class: "primary" }, "Translate reply");
     const fixBtn = el("button", { title: "Fix spelling and grammar, same language" }, "✍️ Fix my writing");
+    const rewriteSel = el(
+      "select",
+      { title: "Rewrite what you wrote (same language)" },
+      el("option", { value: "" }, "Rewrite…"),
+      el("option", { value: "shorter" }, "Shorter"),
+      el("option", { value: "longer" }, "Longer"),
+      el("option", { value: "polite" }, "More polite"),
+      el("option", { value: "formal" }, "More formal"),
+      el("option", { value: "emoji" }, "Add emoji"),
+    );
+    rewriteSel.addEventListener("change", async () => {
+      const style = rewriteSel.value;
+      rewriteSel.value = "";
+      const said = input.value.trim();
+      if (!style) return;
+      if (!said) return showError("Type something first.");
+      status.classList.remove("error");
+      status.replaceChildren(el("span", { class: "spin" }), "Rewriting…");
+      const r = await ask({ type: "vt-fix", text: said, style });
+      if (!r.ok) return showError(r.error);
+      input.value = r.text;
+      status.textContent = "✓ Done. Now press Translate reply, or copy it as it is.";
+    });
     fixBtn.addEventListener("click", async () => {
       const said = input.value.trim();
       if (!said) return showError("Type something first.");
@@ -391,7 +419,7 @@
       { class: "sec" },
       el("div", { class: "bar" }, el("p", { class: "label" }, "Your reply in"), el("div", { class: "row", style: "margin:0" }, toneSelect, toSelect)),
       input,
-      el("div", { class: "row" }, micBtn, fixBtn, goBtn),
+      el("div", { class: "row" }, micBtn, fixBtn, rewriteSel, goBtn),
       status,
       out,
       backLine,
@@ -481,6 +509,98 @@
     } catch {
       return null;
     }
+  }
+
+  // ---------- money and time in a message -> your currency and your clock ----------
+  const SYM = { "$": "USD", "US$": "USD", "€": "EUR", "£": "GBP", "¥": "JPY", "₹": "INR", "₨": "PKR", "Rs": "PKR", "Rs.": "PKR", "₺": "TRY", "₽": "RUB", "₩": "KRW", "₱": "PHP", "R$": "BRL", "₫": "VND", "฿": "THB", "₦": "NGN", "₴": "UAH", "zł": "PLN", "dollars": "USD", "dollar": "USD", "bucks": "USD", "euros": "EUR", "euro": "EUR", "pounds": "GBP", "rupees": "PKR", "dirhams": "AED", "riyals": "SAR" };
+  const LANG_CUR = { ur: "PKR", "ur-Latn": "PKR", hi: "INR", bn: "BDT", ar: "SAR", tr: "TRY", ru: "RUB", es: "EUR", pt: "BRL", fr: "EUR", de: "EUR", it: "EUR", nl: "EUR", pl: "PLN", uk: "UAH", fa: "IRR", id: "IDR", vi: "VND", th: "THB", fil: "PHP", zh: "CNY", ja: "JPY", ko: "KRW" };
+  const TZ = { EST: -5, EDT: -4, CST: -6, CDT: -5, MST: -7, MDT: -6, PST: -8, PDT: -7, GMT: 0, UTC: 0, BST: 1, CET: 1, CEST: 2, EET: 2, EEST: 3, MSK: 3, GST: 4, PKT: 5, IST: 5.5, ICT: 7, WIB: 7, SGT: 8, PHT: 8, JST: 9, KST: 9, AEST: 10, AEDT: 11, NZST: 12 };
+  const numOf = (s) => parseFloat(String(s).replace(/,/g, ""));
+
+  function findMoney(text) {
+    const out = [];
+    const syms = Object.keys(SYM).sort((a, b) => b.length - a.length).map((s) => s.replace(/[.$]/g, "\\$&")).join("|");
+    const re1 = new RegExp(`(${syms})\\s?(\\d[\\d,]*(?:\\.\\d+)?)`, "gi");
+    const re2 = new RegExp(`(\\d[\\d,]*(?:\\.\\d+)?)\\s?(${syms}|[A-Z]{3})\\b`, "g");
+    const re3 = /\b([A-Z]{3})\s?(\d[\d,]*(?:\.\d+)?)/g;
+    let m;
+    while ((m = re1.exec(text))) out.push({ cur: SYM[m[1]] || SYM[m[1].toLowerCase()], amount: numOf(m[2]) });
+    while ((m = re2.exec(text))) out.push({ cur: SYM[m[2]] || SYM[m[2].toLowerCase()] || m[2], amount: numOf(m[1]) });
+    while ((m = re3.exec(text))) out.push({ cur: m[1], amount: numOf(m[2]) });
+    const seen = new Set();
+    return out.filter((x) => x.cur && !TZ[String(x.cur).toUpperCase()] && x.amount > 0 && !seen.has(x.cur + x.amount) && seen.add(x.cur + x.amount)).slice(0, 4);
+  }
+
+  function findTimes(text) {
+    const re = /\b(\d{1,2})(?::(\d{2}))?\s?(am|pm)?\s?(EST|EDT|CST|CDT|MST|MDT|PST|PDT|GMT|UTC|BST|CET|CEST|EET|EEST|MSK|GST|PKT|IST|ICT|WIB|SGT|PHT|JST|KST|AEST|AEDT|NZST)\b/gi;
+    const out = [];
+    let m;
+    while ((m = re.exec(text)) && out.length < 3) {
+      let h = Number(m[1]);
+      const min = Number(m[2] || 0);
+      const ap = (m[3] || "").toLowerCase();
+      if (ap === "pm" && h < 12) h += 12;
+      if (ap === "am" && h === 12) h = 0;
+      if (h > 23 || min > 59) continue;
+      const d = new Date();
+      const utc = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), h, min) - TZ[m[4].toUpperCase()] * 3600e3;
+      out.push({ said: m[0], local: new Date(utc).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) });
+    }
+    return out;
+  }
+
+  async function moneyTimeLine(text) {
+    const money = findMoney(text);
+    const times = findTimes(text);
+    if (!money.length && !times.length) return null;
+    const parts = [];
+    if (money.length) {
+      const g = await chrome.storage.sync.get({ homeCurrency: "", myLang: "en" }).catch(() => ({}));
+      const home = (g.homeCurrency || LANG_CUR[g.myLang] || "USD").toUpperCase();
+      const r = await ask({ type: "vt-rates", base: home });
+      if (r.ok) {
+        for (const x of money) {
+          const rate = r.rates[x.cur.toUpperCase()];
+          if (!rate || x.cur.toUpperCase() === home) continue;
+          const v = x.amount / rate;
+          parts.push(`💱 ${x.amount.toLocaleString()} ${x.cur.toUpperCase()} ≈ ${v.toLocaleString(undefined, { maximumFractionDigits: v < 10 ? 2 : 0 })} ${home}`);
+        }
+      }
+    }
+    for (const t of times) parts.push(`🕐 ${t.said} = ${t.local} your time`);
+    if (!parts.length) return null;
+    return el(
+      "div",
+      { class: "mt" },
+      ...parts.map((p) => el("div", {}, p)),
+      money.length ? el("a", { href: "https://www.exchangerate-api.com", target: "_blank", rel: "noopener", class: "attr" }, "Rates by Exchange Rate API (daily)") : null,
+    );
+  }
+
+  // ---------- a simple result card (summaries, explanations) ----------
+  async function showInfoCard(title, work) {
+    closeCard();
+    const body = el("p", { class: "tr", style: "font-weight:500;white-space:pre-wrap" }, el("span", { class: "spin" }), "Working…");
+    const row = el("div", { class: "row" });
+    card = el(
+      "div",
+      { class: "card", role: "dialog", "aria-label": title },
+      el("div", { class: "head" }, el("span", {}, title), el("button", { class: "x", title: "Close", onclick: closeCard }, "✕")),
+      el("div", { class: "body" }, el("div", { class: "sec" }, body, row)),
+    );
+    root.append(card);
+    lastCardAt = Date.now();
+    makeDraggable(card);
+    place(card, { left: window.innerWidth / 2 - 190, top: 70, bottom: 70 }, 380);
+    const r = await work();
+    if (!card) return;
+    if (!r.ok) return body.replaceChildren(el("span", { class: "error" }, r.error));
+    body.textContent = r.text;
+    const s = await ask({ type: "vt-settings" });
+    row.append(
+      el("button", { class: "primary", onclick: async (e) => { try { await navigator.clipboard.writeText(r.text); e.currentTarget.textContent = "Copied ✓"; } catch {} } }, "Copy"),
+      el("button", { onclick: (e) => void speak(r.text, vtLanguage(s.ok ? s.settings.myLang : "en").speech, s.ok ? s.settings.rate : 1, e.currentTarget) }, "🔊 Listen"),
+    );
   }
 
   // ---------- ready replies (3 suggestions) ----------
@@ -716,6 +836,14 @@
         if (result.code) lastSource = { code: result.code, name: result.name || result.code };
         saveHistory(text, result);
         remember(text, "them");
+        const mt = await moneyTimeLine(text);
+        if (!card) return;
+        if (mt) body.insertBefore(mt, body.children[2] || null);
+        if (text.length > 280)
+          body.insertBefore(
+            el("div", { class: "row", style: "margin:4px 0 0" }, el("button", { onclick: () => void showInfoCard("Summary", () => ask({ type: "vt-explain", text })) }, "📝 Summarize")),
+            body.children[2] || null,
+          );
         body.append(buildSuggestions(text, result, meta, replyTarget));
         const reply = await buildReplySection(replyTarget, closeCard);
         if (!card) return;
@@ -747,6 +875,10 @@
     if (msg?.type === "vt-do-insert" && lastEditable && lastEditable.isConnected) insertText(lastEditable, String(msg.text || ""));
     if (msg?.type === "vt-shortcut") onShortcut();
     if (msg?.type === "vt-paste" && window.top === window) openPasteBox();
+    if (msg?.type === "vt-show-explain") void showInfoCard("Explained simply", () => ask({ type: "vt-explain", text: String(msg.text || "") }));
+    if (msg?.type === "vt-summarize-page")
+      void showInfoCard("Page summary", () => ask({ type: "vt-explain", kind: "page", text: (document.body?.innerText || "").slice(0, 12000) }));
+    if (msg?.type === "vt-grab-audio") void grabAudio(String(msg.src || ""));
   });
 
   // ---------- 2) mic button next to text boxes ----------
@@ -839,6 +971,11 @@
     const box = el("textarea", { placeholder: "Paste or type their message… (you can also paste a screenshot)" });
     box.value = selected;
     const shot = el("div", { class: "status" });
+    const audioPick = el("input", { type: "file", accept: "audio/*,video/*", style: "display:none" });
+    audioPick.addEventListener("change", () => {
+      const f = audioPick.files?.[0];
+      if (f) void audioFileToCard(f, fab || document.body);
+    });
     let image = null;
     box.addEventListener("paste", (e) => {
       const item = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith("image/"));
@@ -881,7 +1018,19 @@
       "div",
       { class: "card", role: "dialog", "aria-label": "Translate a message" },
       el("div", { class: "head" }, el("span", {}, "Replingo"), el("button", { class: "x", title: "Close", onclick: closeCard }, "✕")),
-      el("div", { class: "body" }, box, shot, el("div", { class: "row" }, el("button", { class: "primary", onclick: go }, "Translate")), autoToggle()),
+      el(
+        "div",
+        { class: "body" },
+        box,
+        shot,
+        el(
+          "div",
+          { class: "row" },
+          el("button", { class: "primary", onclick: go }, "Translate"),
+          el("button", { title: "Translate a voice note or audio file", onclick: () => audioPick.click() }, "🎧 Audio file"),
+        ),
+        autoToggle(),
+      ),
     );
     root.append(card);
     makeDraggable(card);
@@ -1081,6 +1230,64 @@
     if (area === "sync" && (changes.autoSites || changes.autoAll || changes.knowEnglish)) void applyAuto();
   });
 
+  // ---------- 7) voice notes / audio: right-click -> text -> translation card ----------
+  async function blobToBase64(blob) {
+    return new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(String(r.result).split(",")[1] || "");
+      r.onerror = rej;
+      r.readAsDataURL(blob);
+    });
+  }
+  async function audioFileToCard(blob, near) {
+    const box = near || document.body;
+    if (blob.size > 19e6) return showToast(box, [el("span", { class: "error" }, "This audio is too big (max about 15 minutes).")], 5000);
+    showToast(box, [el("span", { class: "spin" }), "Listening to the audio…"]);
+    const r = await ask({ type: "vt-audio-translate", data: await blobToBase64(blob), mime: blob.type || "audio/webm" });
+    if (!r.ok) return showToast(box, [el("span", { class: "error" }, r.error)], 6000);
+    toast.hidden = true;
+    openCardFor(r.text);
+  }
+  async function grabAudio(src) {
+    try {
+      const res = await fetch(src);
+      await audioFileToCard(await res.blob());
+    } catch {
+      showToast(document.body, [el("span", { class: "error" }, "This site does not let extensions read the audio. Download it and drop it in the round button's box.")], 7000);
+    }
+  }
+
+  // ---------- 8) dictionary on double-click: only a small dot, never a popup ----------
+  let dictOn = false;
+  let dot = null;
+  chrome.storage.sync.get({ dblWord: false }).then((g) => (dictOn = Boolean(g.dblWord))).catch(() => {});
+  chrome.storage.onChanged.addListener((ch, area) => area === "sync" && ch.dblWord && (dictOn = Boolean(ch.dblWord.newValue)));
+  const hideDot = () => {
+    dot?.remove();
+    dot = null;
+  };
+  document.addEventListener("dblclick", (e) => {
+    if (!dictOn || e.composedPath().includes(host) || isEditable(e.target) || e.target.closest?.("input,textarea,[contenteditable]")) return;
+    const sel = window.getSelection();
+    const word = String(sel || "").trim();
+    if (!word || word.length > 40 || /\s/.test(word) || !/\p{L}{2,}/u.test(word) || !sel.rangeCount) return;
+    const r = sel.getRangeAt(0).getBoundingClientRect();
+    hideDot();
+    dot = el("button", { class: "dot-btn", title: `Replingo: meaning of "${word}"` }, "R");
+    dot.style.left = `${Math.min(window.innerWidth - 24, r.right + 2)}px`;
+    dot.style.top = `${Math.max(2, r.top - 18)}px`;
+    dot.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      hideDot();
+      openCardFor(word, null);
+    });
+    root.append(dot);
+    setTimeout(() => dot && hideDot(), 4000);
+  });
+  window.addEventListener("scroll", hideDot, true);
+  document.addEventListener("keydown", hideDot, true);
+  document.addEventListener("mousedown", (e) => !e.composedPath().includes(host) && hideDot(), true);
+
   // ---------- 6) user-chosen keyboard shortcuts ----------
   let hotkeys = vtDefaultHotkeys();
   chrome.storage.sync.get({ hotkeys: hotkeys }).then((g) => (hotkeys = Object.assign(vtDefaultHotkeys(), g.hotkeys || {}))).catch(() => {});
@@ -1099,7 +1306,24 @@
       e.preventDefault();
       e.stopPropagation();
       if (action === "translate") onShortcut();
-      else if (action === "fix") {
+      else if (action === "dictate") {
+        const box = path[0];
+        if (!isEditable(box)) return;
+        lastEditable = box;
+        showToast(box, [el("span", { class: "dot" }), "Speak in the small window, then press Stop. Your words will be typed here."]);
+        onRecordResult = (msg) => {
+          if (msg.type === "vt-recorded" && msg.said) {
+            insertText(box, msg.said);
+            showToast(box, ["✓ Typed"], 1500);
+          } else if (msg.error) showToast(box, [el("span", { class: "error" }, msg.error)], 5000);
+          else toast.hidden = true;
+        };
+        const r = await ask({ type: "vt-record-start", dictate: true });
+        if (!r.ok) {
+          onRecordResult = null;
+          showToast(box, [el("span", { class: "error" }, r.error)], 5000);
+        }
+      } else if (action === "fix") {
         const box = path[0];
         if (!isEditable(box)) return;
         const said = (box.value ?? box.innerText ?? "").trim();
