@@ -7,10 +7,13 @@ const API = "https://generativelanguage.googleapis.com/v1beta";
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 
 chrome.runtime.onInstalled.addListener((details) => {
+  chrome.contextMenus.removeAll(); // start clean after an update, so menu items are never doubled
   chrome.contextMenus.create({ id: "vt-translate", title: "Replingo: Translate & reply", contexts: ["selection"] });
   chrome.contextMenus.create({ id: "vt-explain", title: "Replingo: Summarize / explain simply", contexts: ["selection"] });
   chrome.contextMenus.create({ id: "vt-audio", title: "Replingo: Transcribe & translate this audio", contexts: ["audio", "video"] });
   chrome.contextMenus.create({ id: "vt-page", title: "Replingo: Summarize this page", contexts: ["page"] });
+  chrome.contextMenus.create({ id: "vt-page-tr", title: "Replingo: Translate this page (on / off)", contexts: ["page"] });
+  chrome.contextMenus.create({ id: "vt-read", title: "Replingo: Read aloud", contexts: ["page", "selection"] });
   // First install: open the settings page so the user can choose a language and add their key.
   if (details.reason === "install") chrome.tabs.create({ url: chrome.runtime.getURL("welcome.html") });
 });
@@ -22,6 +25,11 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (!tab?.id) return;
   if (info.menuItemId === "vt-explain" && info.selectionText) {
     chrome.tabs.sendMessage(tab.id, { type: "vt-show-explain", text: info.selectionText }, { frameId: 0 }).catch(() => {});
+    return;
+  }
+  if (info.menuItemId === "vt-page-tr" || info.menuItemId === "vt-read") {
+    const type = info.menuItemId === "vt-read" ? "vt-read-aloud" : "vt-page-translate";
+    chrome.tabs.sendMessage(tab.id, { type, text: info.selectionText || "" }, { frameId: 0 }).catch(() => {});
     return;
   }
   if (info.menuItemId === "vt-page") {
@@ -56,7 +64,7 @@ chrome.storage.onChanged.addListener((c, area) => area === "sync" && c.keepWords
 
 async function getSettings() {
   const sync = await chrome.storage.sync.get({ myLang: "en", replyLang: "en", rate: 1, showMic: true, showFab: true, voice: "female", tone: "friendly" });
-  const local = await chrome.storage.local.get({ apiKey: "", model: "", groqKey: "" });
+  const local = await chrome.storage.local.get({ apiKey: "", model: "", groqKey: "", backupProvider: "", backupKey: "", backupUrl: "", backupModel: "" });
   return { ...sync, ...local };
 }
 
@@ -94,6 +102,7 @@ async function postModel(apiKey, model, prompt, { stream = false, json = false, 
         },
       }),
     });
+  void countUse("gemini");
   const refused = await refusedSet();
   const tryNoThinking = !refused.has(model);
   let res = await send(tryNoThinking);
@@ -144,54 +153,95 @@ async function throwFor(res) {
 }
 
 /** Sends a prompt; if the saved model is retired or busy, tries other current models. Returns an OK Response. */
-// ---------- backup AI: Groq (free key, OpenAI-style API). Text only. ----------
-const GROQ = "https://api.groq.com/openai/v1";
-let groqModel = null;
+// ---------- backup AI (any OpenAI-style service: Groq, OpenAI, OpenRouter, Ollama on this PC, or your own). Text only. ----------
+const BACKUPS = {
+  groq: { name: "Groq", url: "https://api.groq.com/openai/v1", model: "" },
+  openai: { name: "OpenAI", url: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+  openrouter: { name: "OpenRouter", url: "https://openrouter.ai/api/v1", model: "meta-llama/llama-3.3-70b-instruct:free" },
+  ollama: { name: "Ollama", url: "http://localhost:11434/v1", model: "llama3.2" },
+  custom: { name: "your AI", url: "", model: "" },
+};
 let lastVia = "gemini";
-async function groqAsk(key, prompt, json) {
-  if (!groqModel) {
-    const r = await fetch(`${GROQ}/models`, { headers: { Authorization: `Bearer ${key}` } });
-    const list = r.ok ? ((await r.json()).data || []).map((m) => m.id) : [];
-    groqModel =
-      list.find((m) => /llama-3\.3-70b-versatile/.test(m)) ||
-      list.find((m) => /70b|versatile/i.test(m) && !/whisper|guard|tts/i.test(m)) ||
-      list.find((m) => !/whisper|guard|tts/i.test(m)) ||
-      "llama-3.3-70b-versatile";
+const autoModel = {}; // provider url -> discovered model
+
+/** The backup the user set up, or null. Old versions only had a Groq key. */
+function backupCfg(s) {
+  const p = s.backupProvider || (s.groqKey ? "groq" : "");
+  if (!p || !BACKUPS[p]) return null;
+  const key = s.backupKey || (p === "groq" ? s.groqKey : "");
+  const url = (s.backupUrl || BACKUPS[p].url).replace(/\/+$/, "");
+  if (!url || (!key && p !== "ollama" && p !== "custom")) return null;
+  return { p, name: BACKUPS[p].name, key, url, model: s.backupModel || BACKUPS[p].model };
+}
+
+async function pickModel(cfg) {
+  if (cfg.model) return cfg.model;
+  if (autoModel[cfg.url]) return autoModel[cfg.url];
+  const r = await fetch(`${cfg.url}/models`, { headers: cfg.key ? { Authorization: `Bearer ${cfg.key}` } : {} }).catch(() => null);
+  const list = r && r.ok ? ((await r.json()).data || []).map((m) => m.id) : [];
+  autoModel[cfg.url] =
+    list.find((m) => /llama-3\.3-70b-versatile/.test(m)) ||
+    list.find((m) => /70b|versatile/i.test(m) && !/whisper|guard|tts|embed/i.test(m)) ||
+    list.find((m) => !/whisper|guard|tts|embed/i.test(m)) ||
+    "llama-3.3-70b-versatile";
+  return autoModel[cfg.url];
+}
+
+async function backupAsk(cfg, prompt, json) {
+  const model = await pickModel(cfg);
+  let res;
+  try {
+    res = await fetch(`${cfg.url}/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(cfg.key ? { Authorization: `Bearer ${cfg.key}` } : {}) },
+      body: JSON.stringify({
+        model,
+        temperature: 0.2,
+        messages: [{ role: "user", content: prompt }],
+        ...(json && cfg.p !== "ollama" ? { response_format: { type: "json_object" } } : {}),
+      }),
+    });
+  } catch {
+    throw new FriendlyError(`Could not reach ${cfg.name}. ${cfg.p === "ollama" ? "Is Ollama running on this computer?" : "Check your internet."}`);
   }
-  const res = await fetch(`${GROQ}/chat/completions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-    body: JSON.stringify({
-      model: groqModel,
-      temperature: 0.2,
-      messages: [{ role: "user", content: prompt }],
-      ...(json ? { response_format: { type: "json_object" } } : {}),
-    }),
-  });
-  if (res.status === 401) throw new FriendlyError("Your Groq key was not accepted. Check it in the settings.");
-  if (res.status === 429) throw new FriendlyError("Free limits of Gemini and Groq are both used up. Try again later.");
+  if (res.status === 401 || res.status === 403) throw new FriendlyError(`Your ${cfg.name} key was not accepted. Check it in the settings.`);
+  if (res.status === 429) throw new FriendlyError(`Free limits of Gemini and ${cfg.name} are both used up. Try again later.`);
   if (!res.ok) {
-    if (res.status === 404) groqModel = null;
-    throw new FriendlyError(`Backup AI could not answer (error ${res.status}).`);
+    if (res.status === 404) delete autoModel[cfg.url];
+    throw new FriendlyError(`${cfg.name} could not answer (error ${res.status}).`);
   }
-  const text = (await res.json()).choices?.[0]?.message?.content || "";
-  lastVia = "groq";
+  let text = (await res.json()).choices?.[0]?.message?.content || "";
+  if (json) text = text.replace(/^```(?:json)?\s*|\s*```$/g, ""); // some models wrap JSON in a code block
+  lastVia = cfg.p;
+  void countUse("backup");
   // Same shape as a Gemini answer, so the rest of the code does not care which AI answered.
   return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }), { headers: { "Content-Type": "application/json" } });
 }
 
+// ---------- how many AI requests today (shown in the side panel) ----------
+async function countUse(kind) {
+  try {
+    const day = new Date().toDateString();
+    const { usage = {} } = await chrome.storage.local.get({ usage: {} });
+    const u = usage.day === day ? usage : { day, gemini: 0, backup: 0 };
+    u[kind] = (u[kind] || 0) + 1;
+    await chrome.storage.local.set({ usage: u });
+  } catch {}
+}
+
 async function request(prompt, opts) {
   const s = await getSettings();
-  const canBackup = s.groqKey && typeof prompt === "string";
+  const cfg = backupCfg(s);
+  const canBackup = cfg && typeof prompt === "string";
   if (!s.apiKey) {
-    if (canBackup) return groqAsk(s.groqKey, prompt, opts?.json);
+    if (canBackup) return backupAsk(cfg, prompt, opts?.json);
     throw new FriendlyError("Add your free Gemini API key in the extension settings (click the extension icon).");
   }
   try {
     lastVia = "gemini";
     return await requestGemini(s, prompt, opts);
   } catch (e) {
-    if (canBackup && !(e instanceof FriendlyError && /api key/i.test(e.message))) return groqAsk(s.groqKey, prompt, opts?.json);
+    if (canBackup && !(e instanceof FriendlyError && /api key/i.test(e.message))) return backupAsk(cfg, prompt, opts?.json);
     throw e;
   }
 }
@@ -273,20 +323,21 @@ Message:
 """${text.slice(0, 4000)}"""`;
 
   post({ type: "meta", readerName: me.name, readerSpeech: me.speech, rate: Number(s.rate) || 1 });
+  const cfg = backupCfg(s);
   const viaGroq = async () => {
-    const r = await groqAsk(s.groqKey, prompt, false);
+    const r = await backupAsk(cfg, prompt, false);
     const t = (await r.json()).candidates[0].content.parts[0].text;
     post({ type: "delta", text: t });
     post({ type: "done" });
   };
   if (!s.apiKey) {
-    if (s.groqKey) return viaGroq();
+    if (cfg) return viaGroq();
     throw new FriendlyError("Add your free Gemini API key in the extension settings (click the extension icon).");
   }
   try {
     return await streamGemini(s, prompt, post);
   } catch (e) {
-    if (s.groqKey) return viaGroq();
+    if (cfg) return viaGroq();
     throw e;
   }
 }
@@ -485,6 +536,78 @@ async function getRates(base) {
   return { rates: j.rates, updated: j.time_last_update_utc };
 }
 
+// ---------- 2k) a PDF or document -> translated text ----------
+async function translateDoc(data, mime) {
+  if (!data) throw new FriendlyError("Could not read this file.");
+  if (data.length > 26e6) throw new FriendlyError("This file is too big (max about 15 MB).");
+  const me = vtLanguage((await getSettings()).myLang);
+  const prompt = `Translate this document into ${langLabel(me)}. Keep its headings, lists and order. If it is very long, translate the first part fully and then summarize the rest in short bullet points.
+Plain text only, no markdown symbols except "• " for bullets.`;
+  const res = await request([{ inlineData: { mimeType: mime || "application/pdf", data } }, { text: prompt }]);
+  const out = await res.json();
+  const text = (out.candidates?.[0]?.content?.parts || []).map((p) => (p.thought ? "" : p.text || "")).join("").trim();
+  if (!text) throw new FriendlyError("No text found in this file.");
+  return text;
+}
+
+// ---------- 2l) live subtitles: the tab's sound -> short pieces -> your language ----------
+let subTab = null;
+let subBusy = 0;
+async function startSubtitles(tabId, givenId = "") {
+  if (!tabId) throw new FriendlyError("Open the tab with the video or call first.");
+  if (!chrome.tabCapture || !chrome.offscreen) throw new FriendlyError("This browser does not allow live subtitles.");
+  await stopSubtitles();
+  let streamId = givenId;
+  try {
+    if (!streamId) streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
+  } catch (e) {
+    throw new FriendlyError("The browser did not allow listening to this tab. Click the Replingo icon on that tab, then try again.");
+  }
+  const has = await chrome.offscreen.hasDocument?.().catch(() => false);
+  if (!has)
+    await chrome.offscreen.createDocument({ url: "offscreen.html", reasons: ["USER_MEDIA"], justification: "Listen to the tab's sound to show live translated subtitles." });
+  subTab = tabId;
+  // the new offscreen page needs a moment before it can receive messages
+  for (let i = 0; i < 10; i++) {
+    try {
+      await chrome.runtime.sendMessage({ type: "sub-start", streamId, target: "offscreen" });
+      break;
+    } catch {
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+  chrome.tabs.sendMessage(tabId, { type: "vt-subtitle", text: "🎬 Live subtitles are on. They appear a few seconds after the speech." }, { frameId: 0 }).catch(() => {});
+}
+async function stopSubtitles() {
+  const tab = subTab;
+  subTab = null;
+  try {
+    await chrome.runtime.sendMessage({ type: "sub-stop", target: "offscreen" });
+  } catch {}
+  try {
+    if (await chrome.offscreen?.hasDocument?.()) await chrome.offscreen.closeDocument();
+  } catch {}
+  if (tab) chrome.tabs.sendMessage(tab, { type: "vt-subtitle", text: "", end: true }, { frameId: 0 }).catch(() => {});
+}
+chrome.tabs.onRemoved.addListener((id) => id === subTab && void stopSubtitles());
+async function subtitleChunk(data, mime) {
+  if (!subTab || !data || subBusy > 2) return; // skip a piece if Google is slow, so subtitles never fall far behind
+  subBusy++;
+  try {
+    const me = vtLanguage((await getSettings()).myLang);
+    const prompt = `This is a few seconds of sound from a video or call. If people speak, translate what they say into ${langLabel(me)}.
+Reply with only the translated words (no labels, no quotes). If there is no speech (only music or noise), reply with exactly: -`;
+    const res = await request([{ inlineData: { mimeType: mime || "audio/webm", data } }, { text: prompt }]);
+    const out = await res.json();
+    const text = (out.candidates?.[0]?.content?.parts || []).map((p) => (p.thought ? "" : p.text || "")).join("").trim();
+    if (subTab && text && text !== "-") chrome.tabs.sendMessage(subTab, { type: "vt-subtitle", text }, { frameId: 0 }).catch(() => {});
+  } catch (e) {
+    if (subTab && e instanceof FriendlyError) chrome.tabs.sendMessage(subTab, { type: "vt-subtitle", text: `⚠ ${e.message}` }, { frameId: 0 }).catch(() => {});
+  } finally {
+    subBusy--;
+  }
+}
+
 // ---------- 2c) three ready replies for a message ----------
 async function suggestReplies(text, fromCode, fromName, context = []) {
   const s = await getSettings();
@@ -662,6 +785,30 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg?.type === "vt-fix") return { ok: true, text: await fixWriting(String(msg.text || ""), msg.style) };
     if (msg?.type === "vt-explain") return { ok: true, text: await explainText(String(msg.text || ""), msg.kind) };
     if (msg?.type === "vt-audio-translate") return { ok: true, ...(await audioToText(String(msg.data || ""), msg.mime)) };
+    if (msg?.type === "vt-doc") return { ok: true, text: await translateDoc(String(msg.data || ""), msg.mime) };
+    if (msg?.type === "vt-usage") {
+      const { usage = {} } = await chrome.storage.local.get({ usage: {} });
+      const today = usage.day === new Date().toDateString() ? usage : { gemini: 0, backup: 0 };
+      return { ok: true, gemini: today.gemini || 0, backup: today.backup || 0 };
+    }
+    if (msg?.type === "vt-sub-start") {
+      await startSubtitles(Number(msg.tabId), String(msg.streamId || ""));
+      return { ok: true };
+    }
+    if (msg?.type === "vt-sub-stop") {
+      await stopSubtitles();
+      return { ok: true };
+    }
+    if (msg?.type === "vt-sub-status") return { ok: true, on: Boolean(subTab), tabId: subTab };
+    if (msg?.type === "vt-sub-chunk") {
+      void subtitleChunk(String(msg.data || ""), msg.mime);
+      return { ok: true };
+    }
+    if (msg?.type === "vt-sub-error") {
+      if (subTab) chrome.tabs.sendMessage(subTab, { type: "vt-subtitle", text: `⚠ ${msg.error || "Subtitles stopped."}`, end: true }, { frameId: 0 }).catch(() => {});
+      subTab = null;
+      return { ok: true };
+    }
     if (msg?.type === "vt-rates") return { ok: true, ...(await getRates(String(msg.base || "USD"))) };
     if (msg?.type === "vt-test") {
       const r = await request("Reply with exactly: OK");

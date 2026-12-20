@@ -245,3 +245,100 @@ $("keysBtn").addEventListener("click", () => {
   if (!box.hidden) vtRenderHotkeyEditor($("hotkeys"));
 });
 $("keysClose").addEventListener("click", () => ($("keysBox").hidden = true));
+
+
+// ---------- tools for the current tab ----------
+async function activeTab() {
+  const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
+  return t;
+}
+function toolStatus(text, kind = "") {
+  const s = $("toolStatus");
+  s.textContent = text;
+  s.className = `status ${kind}`;
+}
+async function sendToTab(type) {
+  const t = await activeTab();
+  if (!t?.id) return toolStatus("Open a normal web page first.", "error");
+  try {
+    await chrome.tabs.sendMessage(t.id, { type }, { frameId: 0 });
+    toolStatus("");
+  } catch {
+    toolStatus("This page can't be used (browser pages, the store, or reload the page with F5).", "error");
+  }
+}
+$("pageTrBtn").addEventListener("click", () => void sendToTab("vt-page-translate"));
+$("readBtn").addEventListener("click", () => void sendToTab("vt-read-aloud"));
+$("sumBtn").addEventListener("click", () => void sendToTab("vt-summarize-page"));
+
+async function refreshSubBtn() {
+  const st = await ask({ type: "vt-sub-status" });
+  $("subBtn").textContent = st.ok && st.on ? "⏹ Stop subtitles" : "🎬 Live subtitles";
+}
+$("subBtn").addEventListener("click", async () => {
+  const st = await ask({ type: "vt-sub-status" });
+  if (st.ok && st.on) {
+    await ask({ type: "vt-sub-stop" });
+    toolStatus("Subtitles stopped.");
+  } else {
+    const t = await activeTab();
+    toolStatus("Starting… play the video or call in this tab.");
+    // ask for the tab's sound here, right after your click (the browser wants a click for this)
+    let streamId = "";
+    try {
+      streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: t?.id });
+    } catch {}
+    const r = await ask({ type: "vt-sub-start", tabId: t?.id, streamId });
+    toolStatus(r.ok ? "🎬 On. Subtitles appear a few seconds after people speak. Uses your AI limit (about 8 requests a minute)." : r.error || "Could not start.", r.ok ? "" : "error");
+  }
+  void refreshSubBtn();
+});
+void refreshSubBtn();
+
+// ---------- learn: simple flashcards (a card comes back later each time you know it) ----------
+const STEPS = [0, 10 * 60e3, 24 * 3600e3, 3 * 24 * 3600e3, 7 * 24 * 3600e3, 30 * 24 * 3600e3];
+async function renderLearn() {
+  const box = $("learnCard");
+  const { learn = [] } = await chrome.storage.local.get({ learn: [] });
+  const due = learn.filter((w) => w.due <= Date.now());
+  box.replaceChildren();
+  const p = (txt, cls, style) => Object.assign(document.createElement("p"), { className: cls || "", textContent: txt, style: style || "" });
+  if (!learn.length) return box.append(p("Nothing saved yet. In a translation card, press ⭐ Learn on a short message or word.", "status"));
+  if (!due.length) return box.append(p(`✓ All done for now. ${learn.length} saved. Come back later.`, "status"));
+  const w = due[0];
+  const front = p(w.front, "tr");
+  const back = p(w.back, "meaning");
+  back.hidden = true;
+  const row = document.createElement("div");
+  row.className = "row";
+  const btn = (label, fn, cls) => Object.assign(document.createElement("button"), { textContent: label, className: cls || "", onclick: fn });
+  const save = async (knew) => {
+    const i = learn.findIndex((x) => x.front === w.front);
+    if (i < 0) return;
+    learn[i].step = knew ? Math.min(STEPS.length - 1, (learn[i].step || 0) + 1) : 0;
+    learn[i].due = Date.now() + STEPS[learn[i].step];
+    await chrome.storage.local.set({ learn });
+    void renderLearn();
+  };
+  row.append(
+    btn("Show answer", (e) => {
+      back.hidden = false;
+      e.currentTarget.remove();
+      row.prepend(btn("✓ I knew it", () => save(true), "primary"), btn("✗ Again", () => save(false)));
+    }, "primary"),
+    btn("🗑", async () => {
+      await chrome.storage.local.set({ learn: learn.filter((x) => x.front !== w.front) });
+      void renderLearn();
+    }),
+  );
+  box.append(p(`${due.length} to review · ${w.lang}`, "label"), front, back, row);
+}
+$("learnBox").addEventListener("toggle", () => $("learnBox").open && void renderLearn());
+
+// ---------- today's AI use ----------
+async function renderUsage() {
+  const u = await ask({ type: "vt-usage" });
+  if (u.ok) $("usage").textContent = `Today: ${u.gemini} Gemini requests${u.backup ? ` + ${u.backup} backup AI` : ""}`;
+}
+void renderUsage();
+setInterval(renderUsage, 15000);

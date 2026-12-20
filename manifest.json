@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Replingo: Translate & Reply in Any Language",
-  "version": "1.6.0",
-  "description": "Chat helper for marketplace sellers: translate any language, auto-translate chats, ready replies, scam alerts, and speak your reply in their language.",
+  "version": "1.7.0",
+  "description": "Translate any language, reply in theirs by typing or speaking, auto-translate chats, live subtitles, summaries and more. Free and open source.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -17,12 +17,16 @@
   "permissions": [
     "contextMenus",
     "storage",
-    "sidePanel"
+    "sidePanel",
+    "tabCapture",
+    "offscreen"
   ],
   "host_permissions": [
     "https://generativelanguage.googleapis.com/*",
     "https://api.groq.com/*",
-    "https://open.er-api.com/*"
+    "https://open.er-api.com/*",
+    "https://api.openai.com/*",
+    "https://openrouter.ai/*"
   ],
   "content_scripts": [
     {
@@ -54,5 +58,10 @@
       ]
     }
   ],
-  "short_name": "Replingo"
+  "short_name": "Replingo",
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ]
 }

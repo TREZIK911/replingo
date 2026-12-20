@@ -11,6 +11,7 @@
 
   let lastSource = null; // { code, name } of the last translated message (default reply language)
   let lastEditable = null; // the last text box the user clicked (to put the reply in)
+  let siteOff = false; // the user switched Replingo off on this site (right-click menu still works)
 
   // ---------- helpers ----------
   const ask = (msg) =>
@@ -199,6 +200,10 @@
       .mt .attr { font-size: 10.5px; color: #94a3b8; text-decoration: none; }
       .dot-btn { position: fixed; width: 18px; height: 18px; padding: 0; border-radius: 50%; font-size: 10px; font-weight: 800;
         background: var(--a); color: var(--on); box-shadow: 0 2px 8px rgba(0,0,0,.35); animation: vtFade .15s ease both; }
+      .subs { position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%); max-width: min(820px, 90vw); display: grid; gap: 4px;
+        text-align: center; pointer-events: none; }
+      .subs div { background: rgba(0,0,0,.78); color: #fff; font-size: 18px; font-weight: 600; line-height: 1.35; padding: 6px 14px;
+        border-radius: 10px; animation: vtFade .25s ease both; text-shadow: 0 1px 2px #000; }
       .fab img { width: 48px; height: 48px; display: block; border-radius: 50%; pointer-events: none; }
     `,
     ),
@@ -836,6 +841,19 @@
         if (result.code) lastSource = { code: result.code, name: result.name || result.code };
         saveHistory(text, result);
         remember(text, "them");
+        if (text.length <= 80 && result.translation) {
+          const star = el("button", { title: "Save to your Learn list (side panel)" }, "⭐ Learn");
+          star.addEventListener("click", async () => {
+            const { learn = [] } = await chrome.storage.local.get({ learn: [] });
+            if (!learn.some((w) => w.front === text))
+              learn.unshift({ front: text, back: result.translation, lang: result.name || result.code || "", due: Date.now(), step: 0 });
+            await chrome.storage.local.set({ learn: learn.slice(0, 500) });
+            star.textContent = "⭐ Saved";
+            star.disabled = true;
+          });
+          listenBtn.after(star);
+          star.style.marginLeft = "6px";
+        }
         const mt = await moneyTimeLine(text);
         if (!card) return;
         if (mt) body.insertBefore(mt, body.children[2] || null);
@@ -879,6 +897,10 @@
     if (msg?.type === "vt-summarize-page")
       void showInfoCard("Page summary", () => ask({ type: "vt-explain", kind: "page", text: (document.body?.innerText || "").slice(0, 12000) }));
     if (msg?.type === "vt-grab-audio") void grabAudio(String(msg.src || ""));
+    if (msg?.type === "vt-page-translate" && window.top === window) pageTranslate();
+    if (msg?.type === "vt-read-aloud" && window.top === window) readAloud(String(msg.text || ""));
+    if (msg?.type === "vt-read-stop" && "speechSynthesis" in window) speechSynthesis.cancel();
+    if (msg?.type === "vt-subtitle") showSubtitle(String(msg.text || ""), Boolean(msg.end));
   });
 
   // ---------- 2) mic button next to text boxes ----------
@@ -914,7 +936,7 @@
       if (!isEditable(t)) return;
       lastEditable = t;
       const res = await ask({ type: "vt-settings" });
-      if (!res.ok || !res.settings.showMic) return;
+      if (!res.ok || !res.settings.showMic || siteOff) return;
       if (document.activeElement === t || t.contains(document.activeElement)) showMicFor(t);
     },
     true,
@@ -971,10 +993,16 @@
     const box = el("textarea", { placeholder: "Paste or type their message… (you can also paste a screenshot)" });
     box.value = selected;
     const shot = el("div", { class: "status" });
-    const audioPick = el("input", { type: "file", accept: "audio/*,video/*", style: "display:none" });
-    audioPick.addEventListener("change", () => {
+    const audioPick = el("input", { type: "file", accept: "audio/*,video/*,application/pdf,.pdf,.txt", style: "display:none" });
+    audioPick.addEventListener("change", async () => {
       const f = audioPick.files?.[0];
-      if (f) void audioFileToCard(f, fab || document.body);
+      if (!f) return;
+      if (/pdf|text\/plain/.test(f.type) || /\.(pdf|txt)$/i.test(f.name)) {
+        if (f.size > 15e6) return showToast(fab || document.body, [el("span", { class: "error" }, "This file is too big (max 15 MB).")], 5000);
+        const data = await blobToBase64(f);
+        return void showInfoCard(`Translated: ${f.name}`, () => ask({ type: "vt-doc", data, mime: f.type || "application/pdf" }));
+      }
+      void audioFileToCard(f, fab || document.body);
     });
     let image = null;
     box.addEventListener("paste", (e) => {
@@ -1027,7 +1055,7 @@
           "div",
           { class: "row" },
           el("button", { class: "primary", onclick: go }, "Translate"),
-          el("button", { title: "Translate a voice note or audio file", onclick: () => audioPick.click() }, "🎧 Audio file"),
+          el("button", { title: "Translate a voice note, audio file or PDF", onclick: () => audioPick.click() }, "📎 Audio / PDF"),
         ),
         autoToggle(),
       ),
@@ -1083,7 +1111,7 @@
     const res = await ask({ type: "vt-settings" });
     const { fabBottom: saved } = await chrome.storage.local.get({ fabBottom: 96 }).catch(() => ({ fabBottom: 96 }));
     fabBottom = Number(saved) || 96;
-    if (res.ok && res.settings.showFab) showFab();
+    if (res.ok && res.settings.showFab && !siteOff) showFab();
     else hideFab();
   }
   if (window.top === window) void applyFabSetting();
@@ -1104,7 +1132,20 @@
     const all = el("input", { type: "checkbox" });
     chrome.storage.sync.get({ autoAll: false }).then(({ autoAll }) => (all.checked = Boolean(autoAll))).catch(() => {});
     all.addEventListener("change", () => chrome.storage.sync.set({ autoAll: all.checked }).catch(() => {}));
-    return el("div", {}, siteToggle(), el("label", { class: "chk" }, all, "Auto-translate on ALL websites (WhatsApp, Fiverr, Discord…)"));
+    const off = el("input", { type: "checkbox" });
+    off.addEventListener("change", async () => {
+      if (!off.checked) return;
+      const { offSites = [] } = await chrome.storage.sync.get({ offSites: [] });
+      await chrome.storage.sync.set({ offSites: [...new Set([...offSites, siteKey])] });
+      closeCard();
+    });
+    return el(
+      "div",
+      {},
+      siteToggle(),
+      el("label", { class: "chk" }, all, "Auto-translate on ALL websites (WhatsApp, Fiverr, Discord…)"),
+      el("label", { class: "chk" }, off, `Turn Replingo off on ${siteKey} (turn it back on in Settings)`),
+    );
   }
 
   function siteToggle() {
@@ -1211,7 +1252,7 @@
       .get({ autoSites: [], autoAll: false, knowEnglish: true })
       .catch(() => ({}));
     knowEnglish = ke !== false;
-    const on = Boolean(autoAll) || autoSites.includes(siteKey);
+    const on = !siteOff && (Boolean(autoAll) || autoSites.includes(siteKey));
     if (on === autoOn) return;
     autoOn = on;
     if (on) {
@@ -1225,7 +1266,16 @@
       document.querySelectorAll("[data-vt-tr]").forEach((x) => x.remove());
     }
   }
-  void applyAuto();
+  // Switched off on this site? (Settings → "Turned off on these sites", or the switch in the round button's box)
+  async function applySiteOff() {
+    const { offSites = [] } = await chrome.storage.sync.get({ offSites: [] }).catch(() => ({}));
+    siteOff = offSites.includes(siteKey);
+    if (window.top === window) void applyFabSetting();
+    if (siteOff) hideMic();
+    void applyAuto();
+  }
+  chrome.storage.onChanged.addListener((ch, area) => area === "sync" && ch.offSites && void applySiteOff());
+  void applySiteOff();
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "sync" && (changes.autoSites || changes.autoAll || changes.knowEnglish)) void applyAuto();
   });
@@ -1257,6 +1307,98 @@
     }
   }
 
+  // ---------- 9) translate the whole page, only the parts you scroll to (saves your free limit) ----------
+  let pageObs = null;
+  let pageQueue = [];
+  let pageTimer = null;
+  function pageTranslate(force) {
+    if (pageObs && force !== true) {
+      pageObs.disconnect();
+      pageObs = null;
+      document.querySelectorAll("[data-vt-pg]").forEach((x) => x.remove());
+      return showToast(document.body, ["Page translation OFF"], 2000);
+    }
+    const blocks = [...document.querySelectorAll("p, li, h1, h2, h3, h4, blockquote, td, dd, figcaption")].filter((b) => {
+      const t = (b.innerText || "").trim();
+      return t.length >= 15 && t.length <= 2500 && !b.closest("nav, footer, code, pre, [data-vt-pg], [contenteditable]") && !b.querySelector("p, li");
+    });
+    if (!blocks.length) return showToast(document.body, ["No text found to translate on this page."], 3000);
+    pageObs = new IntersectionObserver(
+      (entries) => {
+        for (const en of entries) {
+          if (!en.isIntersecting) continue;
+          pageObs.unobserve(en.target);
+          pageQueue.push(en.target);
+        }
+        clearTimeout(pageTimer);
+        pageTimer = setTimeout(flushPage, 400);
+      },
+      { rootMargin: "200px" },
+    );
+    blocks.forEach((b) => pageObs.observe(b));
+    showToast(document.body, ["🌐 Page translation ON: parts appear as you scroll. Right-click again to turn off."], 4000);
+  }
+  async function flushPage() {
+    const batch = pageQueue.splice(0, 12);
+    if (!batch.length || !pageObs) return;
+    const texts = batch.map((b) => (b.innerText || "").trim().slice(0, 2500));
+    let r = await ask({ type: "vt-batch", texts });
+    if (!r.ok || !r.items?.length) {
+      const s = await ask({ type: "vt-settings" });
+      const items = [];
+      for (const t of texts) items.push((await localTranslate(t, s.ok ? s.settings.myLang : "en")) || {});
+      r = { ok: true, items };
+    }
+    batch.forEach((b, i) => {
+      const it = r.items[i];
+      if (!pageObs || !it || it.same || !it.translation || !b.isConnected) return;
+      const d = document.createElement("div");
+      d.setAttribute("data-vt-pg", "");
+      d.style.cssText = `display:block;margin:4px 0 6px;padding-left:8px;border-left:3px solid ${accent};color:inherit;opacity:.85;font-style:italic;font-size:.95em;white-space:pre-wrap;`;
+      d.textContent = it.translation;
+      b.append(d);
+    });
+    if (pageQueue.length) pageTimer = setTimeout(flushPage, 300);
+  }
+
+  // ---------- 10) read aloud (selection or the main text of the page), with the computer's voice: no limit ----------
+  function readAloud(text) {
+    if (!("speechSynthesis" in window)) return;
+    speechSynthesis.cancel();
+    const main = document.querySelector("article, main") || document.body;
+    const all = (text || main.innerText || "").replace(/\s+\n/g, "\n").trim().slice(0, 30000);
+    if (!all) return;
+    const parts = all.match(/[^.!?。\n]{1,220}[.!?。]?/g) || [all];
+    const lang = document.documentElement.lang || navigator.language;
+    for (const p of parts) {
+      const u = new SpeechSynthesisUtterance(p.trim());
+      u.lang = lang;
+      speechSynthesis.speak(u);
+    }
+    showToast(document.body, ["🔊 Reading aloud… ", el("button", { onclick: () => { speechSynthesis.cancel(); toast.hidden = true; } }, "■ Stop")]);
+  }
+
+  // ---------- 11) live subtitles overlay (text comes from the background) ----------
+  let subBox = null;
+  let subHide = null;
+  function showSubtitle(text, end) {
+    if (window.top !== window) return;
+    if (!subBox) {
+      subBox = el("div", { class: "subs" });
+      root.append(subBox);
+    }
+    if (end && !text) {
+      subBox.remove();
+      subBox = null;
+      return;
+    }
+    const line = el("div", {}, text);
+    subBox.append(line);
+    while (subBox.children.length > 2) subBox.firstChild.remove();
+    clearTimeout(subHide);
+    subHide = setTimeout(() => subBox && subBox.replaceChildren(), end ? 5000 : 12000);
+  }
+
   // ---------- 8) dictionary on double-click: only a small dot, never a popup ----------
   let dictOn = false;
   let dot = null;
@@ -1267,7 +1409,7 @@
     dot = null;
   };
   document.addEventListener("dblclick", (e) => {
-    if (!dictOn || e.composedPath().includes(host) || isEditable(e.target) || e.target.closest?.("input,textarea,[contenteditable]")) return;
+    if (!dictOn || siteOff || e.composedPath().includes(host) || isEditable(e.target) || e.target.closest?.("input,textarea,[contenteditable]")) return;
     const sel = window.getSelection();
     const word = String(sel || "").trim();
     if (!word || word.length > 40 || /\s/.test(word) || !/\p{L}{2,}/u.test(word) || !sel.rangeCount) return;
@@ -1298,7 +1440,7 @@
     "keydown",
     async (e) => {
       const combo = vtComboFromEvent(e);
-      if (!combo || combo === hotkeys.replyBox) return;
+      if (siteOff || !combo || combo === hotkeys.replyBox) return;
       const action = Object.keys(hotkeys).find((k) => hotkeys[k] === combo);
       if (!action) return;
       const path = e.composedPath ? e.composedPath() : [e.target];
@@ -1377,7 +1519,7 @@
   document.addEventListener(
     "keydown",
     async (e) => {
-      if (!hotkeys.replyBox || vtComboFromEvent(e) !== hotkeys.replyBox) return;
+      if (siteOff || !hotkeys.replyBox || vtComboFromEvent(e) !== hotkeys.replyBox) return;
       const path = e.composedPath ? e.composedPath() : [e.target];
       if (path.includes(host)) return;
       const box = path[0];

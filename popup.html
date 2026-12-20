@@ -123,12 +123,34 @@
         <p style="margin:0 0 4px;font-size:12px;font-weight:600;color:#cbd5e1">⌨ Keyboard shortcuts (saved as soon as you change one)</p>
         <div id="hotkeys"></div>
       </div>
+      <fieldset style="border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px;display:grid;gap:8px">
+        <legend style="font-size:12px;font-weight:600;color:#cbd5e1;padding:0 4px">Backup AI (optional, used when Gemini's free limit is used up)</legend>
+        <label>Service
+          <select id="backupProvider">
+            <option value="">None</option>
+            <option value="groq">Groq (free key: console.groq.com/keys)</option>
+            <option value="openrouter">OpenRouter (free models: openrouter.ai/keys)</option>
+            <option value="openai">OpenAI (paid)</option>
+            <option value="ollama">Ollama on this computer (free, no key)</option>
+            <option value="custom">Other (any OpenAI-style address)</option>
+          </select>
+        </label>
+        <label>Key<input type="password" id="backupKey" placeholder="Paste the key (not needed for Ollama)" autocomplete="off" /></label>
+        <label id="urlRow">Address<input type="text" id="backupUrl" placeholder="https://…/v1" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.18);background:#1f2937;color:#fff;font-size:13px" /></label>
+        <label>Model (empty = automatic)<input type="text" id="backupModel" placeholder="e.g. llama3.2" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.18);background:#1f2937;color:#fff;font-size:13px" /></label>
+        <span class="hint">Keys stay only on this computer. Backup AI does text only (not voice, mic or pictures).
+          For Ollama, start it with OLLAMA_ORIGINS=chrome-extension://* so the extension may talk to it.</span>
+      </fieldset>
       <label>
-        Backup AI: Groq key (free, optional)
-        <input type="password" id="groqKey" placeholder="gsk_…" autocomplete="off" />
-        <span class="hint">Used when Gemini's free limit is used up. Get one free at
-          <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a>. Kept only on this computer.</span>
+        Turned off on these sites (one per line)
+        <textarea id="offSites" rows="2" placeholder="example.com"></textarea>
+        <span class="hint">Replingo stays quiet there (no round button, mic or auto-translate). Right-click still works.</span>
       </label>
+      <div class="row" style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" id="exportBtn" style="background:rgba(255,255,255,.1)">⬇ Export settings</button>
+        <button type="button" id="importBtn" style="background:rgba(255,255,255,.1)">⬆ Import settings</button>
+        <input type="file" id="importFile" accept=".json,application/json" style="display:none" />
+      </div>
       <button id="save">Save</button>
       <p id="saved" role="status"></p>
       <p class="how"><a href="welcome.html" target="_blank">Open the setup guide again</a></p>

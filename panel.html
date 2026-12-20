@@ -121,12 +121,27 @@
           <button id="listenReply" title="Listen">🔊</button>
         </div>
       </section>
+      <section class="box">
+        <p class="label">🧰 Tools for this tab</p>
+        <div class="row">
+          <button id="subBtn" title="Translated subtitles for the sound of this tab (videos, calls)">🎬 Live subtitles</button>
+          <button id="pageTrBtn" title="Translate this page as you scroll">🌐 Translate page</button>
+          <button id="readBtn" title="Read this page aloud">🔊 Read page</button>
+          <button id="sumBtn" title="Summarize this page">📝 Summarize page</button>
+        </div>
+        <p class="status" id="toolStatus"></p>
+      </section>
+      <details class="box" id="learnBox">
+        <summary class="label" style="cursor:pointer">⭐ Learn (words you saved)</summary>
+        <div id="learnCard" style="margin-top:8px"></div>
+      </details>
       <details class="box" id="historyBox">
         <summary class="label" style="cursor:pointer">🕘 History</summary>
         <input id="historySearch" placeholder="Search…" style="width:100%;margin-top:8px;padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.18);background:#1f2937;color:#fff;font-size:13px" />
         <div id="historyList"></div>
         <div class="row"><button id="historyClear">Clear history</button></div>
       </details>
+      <p class="status" id="usage" style="text-align:center"></p>
     </main>
     <script src="themes.js"></script>
     <script src="theme-apply.js"></script>
