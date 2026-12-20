@@ -189,6 +189,9 @@
       .fab { animation: vtRing 2.8s ease-out infinite; transition: transform .2s ease; }
       .fab:hover { transform: scale(1.08) rotate(-4deg); }
       @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
+      .toast { position: fixed; max-width: 320px; padding: 8px 12px; border-radius: 10px; background: #111827; color: #e5e7eb;
+        border: 1px solid color-mix(in srgb, var(--a) 55%, transparent); box-shadow: 0 8px 24px rgba(0,0,0,.4); font-size: 12.5px;
+        animation: vtFade .2s ease both; }
       .fab img { width: 48px; height: 48px; display: block; border-radius: 50%; pointer-events: none; }
     `,
     ),
@@ -281,14 +284,17 @@
     const micBtn = el("button", { title: "Speak in any language" }, "🎤 Speak");
     const goBtn = el("button", { class: "primary" }, "Translate reply");
 
-    function showResult(text) {
+    const backLine = el("p", { class: "meaning" });
+    function showResult(text, back) {
+      backLine.textContent = back ? `✓ Means: ${back}` : "";
+      remember(text, "me");
       if (autoInsert && target && target.isConnected && text) {
         insertText(target, text);
         status.classList.remove("error");
         status.textContent = "✓ Written in the chat box. Check it and press send.";
         out.textContent = text;
         out.hidden = false;
-        setTimeout(() => onDone?.(), 1800);
+        setTimeout(() => onDone?.(), back ? 4000 : 1800);
         return;
       }
       status.textContent = "";
@@ -337,7 +343,7 @@
       const r = await ask({ type: "vt-reply", text: said, to: toSelect.value, toName: opt ? opt.textContent : "", tone: toneSelect.value });
       goBtn.disabled = false;
       if (!r.ok) showError(r.error);
-      else showResult(r.text);
+      else showResult(r.text, r.back);
     }
 
     micBtn.addEventListener("click", async () => {
@@ -351,7 +357,7 @@
         goBtn.disabled = false;
         if (msg.type === "vt-recorded") {
           input.value = msg.said || "";
-          showResult(msg.text || "");
+          showResult(msg.text || "", msg.back || "");
         } else if (msg.error) showError(msg.error);
         else status.textContent = "";
       };
@@ -373,6 +379,7 @@
       el("div", { class: "row" }, micBtn, goBtn),
       status,
       out,
+      backLine,
       outRow,
     );
     return { section, stopListening: () => {} };
@@ -417,6 +424,50 @@
     }, 250);
   }
 
+  // Recent messages of this chat (theirs and yours), so suggested replies fit the conversation.
+  async function remember(text, who) {
+    if (!text) return;
+    try {
+      const key = `chat:${siteKey}`;
+      const got = await chrome.storage.local.get({ [key]: [] });
+      const list = got[key].filter((m) => Date.now() - m.t < 6 * 3600e3); // forget after 6 hours
+      if (list.length && list[list.length - 1].text === text) return;
+      list.push({ t: Date.now(), who, text: text.slice(0, 500) });
+      await chrome.storage.local.set({ [key]: list.slice(-12), lastSource: lastSource || null });
+    } catch {}
+  }
+  async function recentChat(exclude) {
+    try {
+      const key = `chat:${siteKey}`;
+      const got = await chrome.storage.local.get({ [key]: [] });
+      return got[key]
+        .filter((m) => Date.now() - m.t < 6 * 3600e3 && m.text !== exclude)
+        .slice(-8)
+        .map((m) => `${m.who === "me" ? "Seller" : "Buyer"}: ${m.text}`);
+    } catch {
+      return [];
+    }
+  }
+
+  // ---- 4) free backup: Chrome's own on-device translator (no key, no daily limit) ----
+  async function localTranslate(text, myLang) {
+    try {
+      if (!("Translator" in self) || !("LanguageDetector" in self)) return null;
+      const detector = await LanguageDetector.create();
+      const [best] = await detector.detect(text);
+      const from = best && best.confidence > 0.4 ? best.detectedLanguage : "en";
+      // Chrome has no Roman Urdu: Roman-Urdu readers get English (easy to read)
+      const to = myLang === "ur-Latn" ? "en" : String(myLang || "en").split("-")[0];
+      if (from === to) return { translation: text, from, same: true };
+      const ok = await Translator.availability({ sourceLanguage: from, targetLanguage: to });
+      if (ok === "unavailable") return null;
+      const tr = await Translator.create({ sourceLanguage: from, targetLanguage: to });
+      return { translation: await tr.translate(text), from };
+    } catch {
+      return null;
+    }
+  }
+
   // ---------- ready replies (3 suggestions) ----------
   function buildSuggestions(text, result, meta, target) {
     const list = el("div");
@@ -427,7 +478,7 @@
       btn.disabled = true;
       status.classList.remove("error");
       status.replaceChildren(el("span", { class: "spin" }), "Thinking of replies…");
-      const r = await ask({ type: "vt-suggest", text, from: result.code, fromName: result.name });
+      const r = await ask({ type: "vt-suggest", text, from: result.code, fromName: result.name, context: await recentChat(text) });
       btn.disabled = false;
       if (!r.ok) {
         status.textContent = r.error;
@@ -642,6 +693,7 @@
         listenBtn.disabled = false;
         if (result.code) lastSource = { code: result.code, name: result.name || result.code };
         saveHistory(text, result);
+        remember(text, "them");
         body.append(buildSuggestions(text, result, meta, replyTarget));
         const reply = await buildReplySection(replyTarget, closeCard);
         if (!card) return;
@@ -652,7 +704,17 @@
         if (!full) trText.replaceChildren(el("span", { class: "spin" }), "Google is slow, trying again…");
       } else if (m.type === "error") {
         finished = true;
-        trText.replaceChildren(el("span", { class: "error" }, m.error));
+        trText.replaceChildren(el("span", { class: "spin" }), "Google is busy, using Chrome's built-in translator…");
+        const s = await ask({ type: "vt-settings" });
+        const local = await localTranslate(text, s.ok ? s.settings.myLang : "en");
+        if (!card) return;
+        if (local) {
+          trText.textContent = local.translation;
+          meaning.textContent = `(Translated by Chrome on this computer. Google said: ${m.error})`;
+          listenBtn.disabled = false;
+          result = { ...result, code: local.from, name: local.from, translation: local.translation };
+          lastSource = { code: local.from, name: local.from };
+        } else trText.replaceChildren(el("span", { class: "error" }, m.error));
       }
     });
     port.postMessage({ text });
@@ -930,11 +992,18 @@
   async function flush() {
     const batch = queue.splice(0, 12);
     if (!batch.length) return;
-    const r = await ask({ type: "vt-batch", texts: batch.map((b) => b.text) });
+    let r = await ask({ type: "vt-batch", texts: batch.map((b) => b.text) });
+    if (!r.ok || !r.items?.length) {
+      const s = await ask({ type: "vt-settings" });
+      const items = [];
+      for (const b of batch) items.push((await localTranslate(b.text, s.ok ? s.settings.myLang : "en")) || {});
+      r = { ok: true, items };
+    }
     if (r.ok) {
       batch.forEach((b, i) => {
         const it = r.items[i];
         if (!it || it.same || !it.translation || !b.e.isConnected) return;
+        void remember(b.text, "them");
         const risk = scamCheck(b.text);
         const line = document.createElement("div");
         line.setAttribute("data-vt-tr", "");
@@ -988,6 +1057,49 @@
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "sync" && (changes.autoSites || changes.autoAll || changes.knowEnglish)) void applyAuto();
   });
+
+  // ---------- 5) Ctrl+Enter in a chat box: your text -> their language, right there ----------
+  const toast = el("div", { class: "toast" });
+  toast.hidden = true;
+  root.append(toast);
+  function showToast(box, html, ms) {
+    toast.replaceChildren(...html);
+    toast.hidden = false;
+    const r = box.getBoundingClientRect();
+    toast.style.left = `${Math.max(8, Math.min(window.innerWidth - 328, r.left))}px`;
+    toast.style.top = `${Math.max(8, r.top - 48)}px`;
+    clearTimeout(showToast.t);
+    if (ms) showToast.t = setTimeout(() => (toast.hidden = true), ms);
+  }
+  document.addEventListener(
+    "keydown",
+    async (e) => {
+      if (!(e.ctrlKey && e.key === "Enter") || e.shiftKey || e.altKey) return;
+      const path = e.composedPath ? e.composedPath() : [e.target];
+      if (path.includes(host)) return;
+      const box = path[0];
+      if (!isEditable(box)) return;
+      const said = (box.value ?? box.innerText ?? "").trim();
+      if (!said) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const saved = await chrome.storage.local.get({ lastSource: null }).catch(() => ({}));
+      const src = lastSource || saved.lastSource;
+      const s = await ask({ type: "vt-settings" });
+      const to = src?.code || (s.ok ? s.settings.replyLang : "en");
+      const toName = src?.name || to;
+      showToast(box, [el("span", { class: "spin" }), `Writing it in ${toName}…`]);
+      const r = await ask({ type: "vt-reply", text: said, to, toName });
+      if (!r.ok) return showToast(box, [el("span", { class: "error" }, r.error)], 5000);
+      box.focus();
+      if (box instanceof HTMLInputElement || box instanceof HTMLTextAreaElement) box.select();
+      else document.execCommand("selectAll");
+      insertText(box, r.text);
+      void remember(r.text, "me");
+      showToast(box, [`✓ ${toName}. `, el("span", { class: "meaning", style: "margin:0;display:inline" }, r.back ? `Means: ${r.back}` : "")], 6000);
+    },
+    true,
+  );
 
   // ---------- closing ----------
   document.addEventListener("keydown", (e) => {

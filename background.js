@@ -279,19 +279,21 @@ Do not add greetings, signatures or explanations that the user did not say.
 What the user said:
 """${said.slice(0, 4000)}"""
 
-Reply with JSON only: {"text": "the message"}`;
+Also give "back": your message translated back into ${langLabel(vtLanguage((await getSettings()).myLang))}, so the user can check what it really says.
+Reply with JSON only: {"text": "the message", "back": "what it says, in the user's language"}`;
   const res = await request(prompt, { json: true });
   const data = await res.json();
   const raw = (data.candidates?.[0]?.content?.parts || []).map((p) => (p.thought ? "" : p.text || "")).join("");
   try {
-    return String(JSON.parse(raw).text || "");
+    const j = JSON.parse(raw);
+    return { text: String(j.text || ""), back: String(j.back || "") };
   } catch {
     throw new FriendlyError("Could not read the answer. Please try again.");
   }
 }
 
 // ---------- 2c) three ready replies for a message ----------
-async function suggestReplies(text, fromCode, fromName) {
+async function suggestReplies(text, fromCode, fromName, context = []) {
   const s = await getSettings();
   const me = vtLanguage(s.myLang);
   const known = VT_LANGUAGES.find((l) => l.id === fromCode);
@@ -305,7 +307,7 @@ Make each reply ${style}. Never promise anything risky (no payment or contact ou
 3) "no": a polite no or a careful answer if the request is risky.
 For each give "theirs" (the reply written in ${theirs}) and "mine" (the same reply in ${langLabel(me)}, so the seller understands it).
 
-Buyer's message:
+${context.length ? `Earlier messages in this chat (oldest first, for context only):\n${context.map((c) => `- ${c.slice(0, 400)}`).join("\n")}\n\n` : ""}Buyer's latest message (reply to this one):
 """${text.slice(0, 3000)}"""
 
 Reply with JSON only: {"replies": [{"kind": "answer", "theirs": "...", "mine": "..."}, {"kind": "deal", ...}, {"kind": "no", ...}]}`;
@@ -366,13 +368,14 @@ ${CONTEXT}${KEEP}
 The user may speak Urdu, Hindi, English, Arabic or a mix of languages.
 1) "said": write exactly what the user said, in the language they spoke (write Urdu or Hindi in simple Roman letters).
 2) "text": turn it into a chat message in ${target}. Keep the exact meaning, make it ${style}, fix mistakes, and do not add greetings or explanations the user did not say.
-Reply with JSON only: {"said": "...", "text": "..."}`;
+3) "back": the "text" translated back into ${langLabel(vtLanguage((await getSettings()).myLang))}, so the user can check it.
+Reply with JSON only: {"said": "...", "text": "...", "back": "..."}`;
   const res = await request([{ inlineData: { mimeType: mime || "audio/webm", data: audio } }, { text: prompt }], { json: true });
   const data = await res.json();
   const raw = (data.candidates?.[0]?.content?.parts || []).map((p) => (p.thought ? "" : p.text || "")).join("");
   try {
     const r = JSON.parse(raw);
-    return { said: String(r.said || ""), text: String(r.text || "") };
+    return { said: String(r.said || ""), text: String(r.text || ""), back: String(r.back || "") };
   } catch {
     throw new FriendlyError("Could not understand the recording. Please try again.");
   }
@@ -463,7 +466,7 @@ async function speakWithGemini(text) {
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   const run = async () => {
-    if (msg?.type === "vt-reply") return { ok: true, text: await writeReply(String(msg.text || ""), msg.to, msg.toName, msg.tone) };
+    if (msg?.type === "vt-reply") return { ok: true, ...(await writeReply(String(msg.text || ""), msg.to, msg.toName, msg.tone)) };
     if (msg?.type === "vt-ocr") return { ok: true, text: await readImage(String(msg.data || ""), msg.mime) };
     if (msg?.type === "vt-open-top" && _sender.tab?.id) {
       await chrome.tabs.sendMessage(_sender.tab.id, { type: "vt-show-translation", text: String(msg.text || ""), sourceFrame: _sender.frameId || 0 }, { frameId: 0 });
@@ -473,7 +476,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       await chrome.tabs.sendMessage(_sender.tab.id, { type: "vt-do-insert", text: String(msg.text || "") }, { frameId: Number(msg.frameId) || 0 });
       return { ok: true };
     }
-    if (msg?.type === "vt-suggest") return { ok: true, replies: await suggestReplies(String(msg.text || ""), msg.from, msg.fromName) };
+    if (msg?.type === "vt-suggest")
+      return { ok: true, replies: await suggestReplies(String(msg.text || ""), msg.from, msg.fromName, Array.isArray(msg.context) ? msg.context.map(String).slice(-8) : []) };
     if (msg?.type === "vt-batch") return { ok: true, items: await batchTranslate((msg.texts || []).map(String).slice(0, 12)) };
     if (msg?.type === "vt-tts") return { ok: true, ...(await speakWithGemini(String(msg.text || ""))) };
     if (msg?.type === "vt-record-start") {
@@ -489,7 +493,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (!r) return { ok: false };
       try {
         const out = await replyFromAudio(String(msg.audio || ""), msg.mime, r.to, r.toName, r.tone);
-        finishRecording({ type: "vt-recorded", said: out.said, text: out.text });
+        finishRecording({ type: "vt-recorded", said: out.said, text: out.text, back: out.back });
       } catch (e) {
         finishRecording({ type: "vt-record-cancel", error: e instanceof FriendlyError ? e.message : "Something went wrong." });
       }

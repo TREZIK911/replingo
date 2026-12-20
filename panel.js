@@ -108,9 +108,9 @@ function translate() {
   port.postMessage({ text });
 }
 
-function showReply(text) {
+function showReply(text, back) {
   replyText = text;
-  $("out").textContent = text;
+  $("out").textContent = back ? `${text}\n\n✓ Means: ${back}` : text;
   $("out").hidden = false;
   $("outRow").hidden = false;
   $("copy").textContent = "Copy";
@@ -126,7 +126,7 @@ async function makeReply() {
   const r = await ask({ type: "vt-reply", text: said, to: sel.value, toName: sel.selectedOptions[0]?.textContent || "" });
   $("makeReply").disabled = false;
   if (!r.ok) setStatus(r.error || "Something went wrong.", "error");
-  else showReply(r.text);
+  else showReply(r.text, r.back);
 }
 
 async function speakReply() {
@@ -148,7 +148,7 @@ chrome.runtime.onMessage.addListener((msg) => {
   $("makeReply").disabled = false;
   if (msg.type === "vt-recorded") {
     $("reply").value = msg.said || "";
-    showReply(msg.text || "");
+    showReply(msg.text || "", msg.back || "");
   } else if (msg.type === "vt-record-cancel") {
     setStatus(msg.error || "", msg.error ? "error" : "");
   }
