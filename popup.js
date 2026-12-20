@@ -55,3 +55,4 @@ $("save").addEventListener("click", async () => {
 });
 
 void load();
+vtRenderHotkeyEditor(document.getElementById("hotkeys"));

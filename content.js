@@ -724,6 +724,7 @@
     if (msg?.type === "vt-show-translation") void showTranslation(String(msg.text || ""), null, Number(msg.sourceFrame) || 0);
     if (msg?.type === "vt-do-insert" && lastEditable && lastEditable.isConnected) insertText(lastEditable, String(msg.text || ""));
     if (msg?.type === "vt-shortcut") onShortcut();
+    if (msg?.type === "vt-paste" && window.top === window) openPasteBox();
   });
 
   // ---------- 2) mic button next to text boxes ----------
@@ -1058,6 +1059,48 @@
     if (area === "sync" && (changes.autoSites || changes.autoAll || changes.knowEnglish)) void applyAuto();
   });
 
+  // ---------- 6) user-chosen keyboard shortcuts ----------
+  let hotkeys = vtDefaultHotkeys();
+  chrome.storage.sync.get({ hotkeys: hotkeys }).then((g) => (hotkeys = Object.assign(vtDefaultHotkeys(), g.hotkeys || {}))).catch(() => {});
+  chrome.storage.onChanged.addListener((ch, area) => {
+    if (area === "sync" && ch.hotkeys) hotkeys = Object.assign(vtDefaultHotkeys(), ch.hotkeys.newValue || {});
+  });
+  document.addEventListener(
+    "keydown",
+    async (e) => {
+      const combo = vtComboFromEvent(e);
+      if (!combo || combo === hotkeys.replyBox) return;
+      const action = Object.keys(hotkeys).find((k) => hotkeys[k] === combo);
+      if (!action) return;
+      const path = e.composedPath ? e.composedPath() : [e.target];
+      if (path.includes(host)) return; // typing inside our own card
+      e.preventDefault();
+      e.stopPropagation();
+      if (action === "translate") onShortcut();
+      else if (action === "paste") {
+        if (window.top === window) openPasteBox();
+        else void ask({ type: "vt-open-paste" });
+      } else if (action === "mic") {
+        const box = path[0];
+        if (isEditable(box)) {
+          lastEditable = box;
+          showMicFor(box);
+          void openRecorder();
+        }
+      } else if (action === "auto") {
+        const { autoSites = [] } = await chrome.storage.sync.get({ autoSites: [] });
+        const set = new Set(autoSites);
+        const on = !set.has(siteKey);
+        if (on) set.add(siteKey);
+        else set.delete(siteKey);
+        await chrome.storage.sync.set({ autoSites: [...set] });
+        const t = document.activeElement && document.activeElement !== document.body ? document.activeElement : document.body;
+        showToast(t, [`Auto-translate ${on ? "ON" : "OFF"} on ${siteKey}`], 2500);
+      }
+    },
+    true,
+  );
+
   // ---------- 5) Ctrl+Enter in a chat box: your text -> their language, right there ----------
   const toast = el("div", { class: "toast" });
   toast.hidden = true;
@@ -1074,7 +1117,7 @@
   document.addEventListener(
     "keydown",
     async (e) => {
-      if (!(e.ctrlKey && e.key === "Enter") || e.shiftKey || e.altKey) return;
+      if (!hotkeys.replyBox || vtComboFromEvent(e) !== hotkeys.replyBox) return;
       const path = e.composedPath ? e.composedPath() : [e.target];
       if (path.includes(host)) return;
       const box = path[0];

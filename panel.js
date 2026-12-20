@@ -235,3 +235,12 @@ $("historyClear").addEventListener("click", async () => {
   await chrome.storage.local.set({ history: [] });
   void renderHistory();
 });
+
+
+// ---------- keyboard shortcuts (⌨ button in the header) ----------
+$("keysBtn").addEventListener("click", () => {
+  const box = $("keysBox");
+  box.hidden = !box.hidden;
+  if (!box.hidden) vtRenderHotkeyEditor($("hotkeys"));
+});
+$("keysClose").addEventListener("click", () => ($("keysBox").hidden = true));

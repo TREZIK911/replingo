@@ -472,6 +472,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       await chrome.tabs.sendMessage(_sender.tab.id, { type: "vt-show-translation", text: String(msg.text || ""), sourceFrame: _sender.frameId || 0 }, { frameId: 0 });
       return { ok: true };
     }
+    if (msg?.type === "vt-open-paste" && _sender.tab?.id) {
+      await chrome.tabs.sendMessage(_sender.tab.id, { type: "vt-paste" }, { frameId: 0 });
+      return { ok: true };
+    }
     if (msg?.type === "vt-insert" && _sender.tab?.id) {
       await chrome.tabs.sendMessage(_sender.tab.id, { type: "vt-do-insert", text: String(msg.text || "") }, { frameId: Number(msg.frameId) || 0 });
       return { ok: true };
